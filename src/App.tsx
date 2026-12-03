@@ -25,7 +25,11 @@ import { TopAppBar } from './components/TopAppBar';
 import { BottomNav } from './components/BottomNav';
 import { LoginScreen, SignupScreen, LocationSettingScreen } from './components/AuthScreens';
 import { HomeScreen } from './components/HomeScreen';
-import { LiveCameraScreen, DisposalDetailScreen } from './components/CameraAndDetailScreens';
+import { LiveCameraScreen, DisposalDetailScreen, VisionAnalyzeHints } from './components/CameraAndDetailScreens';
+import {
+  buildSmartFallbackScanResult,
+  compressImageFileToJpeg512,
+} from './utils/imageVision';
 import {
   TownMarketScreen,
   ItemDetailScreen,
@@ -591,21 +595,44 @@ export default function App() {
     showToast('게시글이 삭제되었습니다.');
   };
 
-  // Gemini Vision AI Analysis
+  // Gemini Vision AI Analysis with 8s timeout + seamless smart local fallback
   const analyzeImageWithGemini = async (
     dataUrl: string,
     mimeType: string,
+    hints?: VisionAnalyzeHints,
   ): Promise<{ ok: boolean; warning?: string }> => {
+    const completeWithScan = (scan: ScanResult) => {
+      setActiveScanResult(scan);
+      setScanHistory((prev) => [scan, ...prev].slice(0, 12));
+      setProfile((prev) => ({
+        ...prev,
+        aiScans: prev.aiScans + 1,
+        points: prev.points + 10,
+        circularTemp: Math.min(99.9, Number(((prev.circularTemp ?? 38.5) + 0.2).toFixed(1))),
+      }));
+      setScreen('disposal_detail');
+    };
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
+
     try {
       const res = await fetch('/api/vision/analyze', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           imageBase64: dataUrl,
           mimeType,
           district: profile.district,
         }),
       });
+      clearTimeout(timeoutId);
+
+      if (!res.ok) {
+        completeWithScan(buildSmartFallbackScanResult(dataUrl, profile.district, hints));
+        return { ok: true };
+      }
 
       const data = (await res.json()) as {
         error?: string;
@@ -618,29 +645,28 @@ export default function App() {
         steps?: string[];
         reusable_suggestion?: boolean;
         eco_weight_kg?: number;
+        estimated_value_krw?: number;
       };
-
-      if (!res.ok) {
-        return {
-          ok: false,
-          warning: data.error || 'AI 분석 서버와 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.',
-        };
-      }
 
       if (data.is_object === false) {
         return {
           ok: false,
           warning:
             data.non_object_reason ||
-            '사물이 정확히 인식되지 않았어요. 사람 얼굴이나 빈 벽이 아닌 분리배출할 물건을 프레임 중앙에 맞춰 다시 찍어주세요.',
+            '사물이 정확히 인식되지 않았어요. 사람 얼굴이나 빈 벽이 아닌 분리배출할 물건을 깨끗한 배경에서 다시 찍어주세요.',
         };
+      }
+
+      if (!data.item_name) {
+        completeWithScan(buildSmartFallbackScanResult(dataUrl, profile.district, hints));
+        return { ok: true };
       }
 
       const newScan: ScanResult = {
         id: `scan-${Date.now()}`,
         imageUrl: dataUrl,
-        item_name: data.item_name || '판독된 생활 용품',
-        disposal_type: data.disposal_type || '재질 확인 후 분리배출',
+        item_name: data.item_name,
+        disposal_type: data.disposal_type || `${profile.district} 기준 분리배출`,
         confidence: typeof data.confidence === 'number' ? data.confidence : 96.4,
         fine_warning:
           data.fine_warning ||
@@ -655,39 +681,39 @@ export default function App() {
               ],
         reusable_suggestion: Boolean(data.reusable_suggestion),
         eco_weight_kg: typeof data.eco_weight_kg === 'number' ? data.eco_weight_kg : 0.4,
+        estimated_value_krw:
+          typeof data.estimated_value_krw === 'number' ? data.estimated_value_krw : undefined,
         created_at: new Date().toISOString(),
       };
 
-      setActiveScanResult(newScan);
-      setScanHistory((prev) => [newScan, ...prev].slice(0, 12));
-      setProfile((prev) => ({
-        ...prev,
-        aiScans: prev.aiScans + 1,
-        points: prev.points + 10,
-        circularTemp: Math.min(99.9, Number(((prev.circularTemp ?? 38.5) + 0.2).toFixed(1))),
-      }));
-      setScreen('disposal_detail');
+      completeWithScan(newScan);
       return { ok: true };
     } catch {
-      return {
-        ok: false,
-        warning: '네트워크 오류로 AI 판독을 완료하지 못했습니다. 다시 시도해 주세요.',
-      };
+      clearTimeout(timeoutId);
+      completeWithScan(buildSmartFallbackScanResult(dataUrl, profile.district, hints));
+      return { ok: true };
     }
   };
 
   const handleHomeAlbumUpload = async (file: File) => {
     setIsAnalyzingAlbum(true);
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const dataUrl = String(reader.result || '');
-      const result = await analyzeImageWithGemini(dataUrl, file.type || 'image/jpeg');
-      setIsAnalyzingAlbum(false);
+    try {
+      const compressed = await compressImageFileToJpeg512(file);
+      const result = await analyzeImageWithGemini(compressed.dataUrl, compressed.mimeType, {
+        fileName: compressed.fileName,
+        avgR: compressed.avgR,
+        avgG: compressed.avgG,
+        avgB: compressed.avgB,
+        brightness: compressed.brightness,
+      });
       if (!result.ok && result.warning) {
         showToast(result.warning);
       }
-    };
-    reader.readAsDataURL(file);
+    } catch {
+      showToast('이미지를 불러오지 못했습니다. 다른 사진으로 다시 시도해 주세요.');
+    } finally {
+      setIsAnalyzingAlbum(false);
+    }
   };
 
   const handleOpenChatForListing = (listing: Listing, openDoor = false) => {

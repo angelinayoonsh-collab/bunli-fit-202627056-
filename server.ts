@@ -53,22 +53,23 @@ app.post('/api/vision/analyze', async (req, res) => {
       });
     }
 
-    const prompt = `당신은 대한민국 우리 동네(${district}) 기준 분리배출 및 자원순환 전문가 '분리핏 AI'입니다.
-첨부된 사진을 분석해서 아래 규칙에 따라 JSON으로 응답하세요.
+    const systemInstruction = `당신은 대한민국 우리 동네(${district}) 기준 분리배출 및 자원순환 전문가 '분리핏 AI'입니다.
+사물이 정면이 아닌 측면, 위에서 내려다본 각도(탑뷰), 기울어진 각도, 또는 일부가 가려진 상태로 촬영되었더라도 전체 형태와 재질(플라스틱, 종이, 캔, 유리, 의류, 소형가전 등)을 추론하여 정확한 품목명, 재활용 분리배출 방법, 깨끗한 상태일 경우의 예상 나눔·판매 가치를 즉시 JSON으로 반환하라.`;
 
-1. 먼저 사진이 분리배출 또는 동네 나눔 대상 '사물(물건, 용기, 가전, 포장재, 가구, 생활용품 등)'인지 판별하세요.
-   - 만약 사람의 얼굴/셀카, 빈 벽, 천장, 바닥만 찍힌 사진, 너무 어둡거나 아무 사물도 식별되지 않는 이미지라면 is_object를 false로 설정하고 non_object_reason에 친절한 한국어 안내 메시지를 작성하세요.
-2. 사물이 맞다면(is_object: true):
-   - item_name: 한국어로 구체적인 품목명 (예: "라벨 부착 음료 페트병", "스텐 보온보냉 텀블러", "오염된 치킨 배달 종이상자")
-   - disposal_type: "${district}" 우리 동네 기준 지정 배출 유형 (예: "세척 후 투명페트병 전용 분리배출")
-   - confidence: 판독 신뢰도 (85.0 ~ 99.6 사이 숫자)
-   - fine_warning: 혼합 배출 또는 규정 위반 시 예상 과태료 안내 (1~2문장)
-   - steps: 실천 3단계 배열 (정확히 3개의 한국어 문장, 각 25자~45자 내외)
-   - reusable_suggestion: 아직 깨끗해 보여서 이웃과 나눔/판매할 수 있는 생활용품·가구·가전·텀블러 등이면 true, 일회용 쓰레기·음식물·파손 폐기물이면 false
-   - eco_weight_kg: 이 물건 1개 순환/올바른 배출 시 예상 절감 폐기물 무게 (kg, 숫자 0.1 ~ 8.0)`;
+    const prompt = `첨부된 이미지를 분석해 아래 JSON 필드를 정확히 채워 응답하세요:
+1. is_object: 분리배출 또는 동네 나눔 대상 '사물(물건, 용기, 가전, 포장재, 가구, 의류, 생활용품 등)'이면 true. 사람 얼굴/셀카, 빈 벽, 천장만 찍혀 사물을 식별할 수 없을 때만 false.
+2. non_object_reason: is_object가 false일 때 친절한 한국어 재촬영 안내, true일 때는 빈 문자열("").
+3. item_name: 한국어 품목명 (예: "투명 음료 페트병", "스텐 텀블러", "택배 종이박스").
+4. disposal_type: "${district}" 우리 동네 기준 지정 배출 유형 (예: "세척 후 투명페트병 전용 분리배출").
+5. confidence: 판독 신뢰도 (88.0 ~ 99.6 숫자).
+6. fine_warning: 혼합 배출 또는 규정 위반 시 예상 과태료 안내 (1~2문장).
+7. steps: 실천 3단계 배열 (정확히 3개의 한국어 문장, 각 25~45자).
+8. reusable_suggestion: 깨끗해서 이웃 나눔·알뜰판매가 가능한 물품이면 true, 일회용 쓰레기·음식물·파손품이면 false.
+9. eco_weight_kg: 예상 절감 폐기물 무게 (kg, 0.1 ~ 8.0).
+10. estimated_value_krw: 깨끗한 상태일 경우 예상 나눔·알뜰판매 가치(원, 0 또는 1000~30000 정수).`;
 
     const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+      model: 'gemini-2.5-flash',
       contents: {
         parts: [
           {
@@ -81,6 +82,7 @@ app.post('/api/vision/analyze', async (req, res) => {
         ],
       },
       config: {
+        systemInstruction,
         responseMimeType: 'application/json',
         responseSchema: {
           type: Type.OBJECT,
@@ -97,6 +99,7 @@ app.post('/api/vision/analyze', async (req, res) => {
             },
             reusable_suggestion: { type: Type.BOOLEAN },
             eco_weight_kg: { type: Type.NUMBER },
+            estimated_value_krw: { type: Type.NUMBER },
           },
           required: [
             'is_object',
@@ -108,6 +111,7 @@ app.post('/api/vision/analyze', async (req, res) => {
             'steps',
             'reusable_suggestion',
             'eco_weight_kg',
+            'estimated_value_krw',
           ],
         },
       },

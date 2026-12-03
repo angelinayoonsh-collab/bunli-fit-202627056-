@@ -64,6 +64,7 @@ export interface ScanResult {
   steps: string[];
   reusable_suggestion: boolean;
   eco_weight_kg: number;
+  estimated_value_krw?: number;
   created_at: string;
 }
 

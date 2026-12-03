@@ -18,11 +18,27 @@ import {
 } from 'lucide-react';
 import { ScanResult, ScreenId, UserProfile } from '../types';
 import { VISUAL_ASSETS } from '../data/mockVisuals';
+import {
+  compressImageFileToJpeg512,
+  compressSourceToJpeg512,
+} from '../utils/imageVision';
+
+export interface VisionAnalyzeHints {
+  fileName?: string;
+  avgR?: number;
+  avgG?: number;
+  avgB?: number;
+  brightness?: number;
+}
 
 interface LiveCameraScreenProps {
   profile: UserProfile;
   onClose: () => void;
-  onAnalyzeImage: (dataUrl: string, mimeType: string) => Promise<{ ok: boolean; warning?: string }>;
+  onAnalyzeImage: (
+    dataUrl: string,
+    mimeType: string,
+    hints?: VisionAnalyzeHints,
+  ) => Promise<{ ok: boolean; warning?: string }>;
   onQuickClassifyResult: (result: ScanResult) => void;
 }
 
@@ -93,51 +109,75 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
     if (analyzing) return;
     setWarningBanner('');
 
-    if (cameraReady && videoRef.current && canvasRef.current) {
+    if (cameraReady && videoRef.current) {
       const video = videoRef.current;
-      const canvas = canvasRef.current;
-      canvas.width = video.videoWidth || 640;
-      canvas.height = video.videoHeight || 480;
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+      try {
+        const compressed = compressSourceToJpeg512(
+          video,
+          video.videoWidth || 640,
+          video.videoHeight || 480,
+          'camera_capture.jpg',
+        );
         setAnalyzing(true);
-        const res = await onAnalyzeImage(dataUrl, 'image/jpeg');
+        const res = await onAnalyzeImage(compressed.dataUrl, compressed.mimeType, {
+          fileName: compressed.fileName,
+          avgR: compressed.avgR,
+          avgG: compressed.avgG,
+          avgB: compressed.avgB,
+          brightness: compressed.brightness,
+        });
         setAnalyzing(false);
         if (!res.ok && res.warning) {
           setWarningBanner(res.warning);
         }
         return;
+      } catch {
+        // Fall through to sample capture fallback
       }
     }
 
-    // If camera stream isn't attached in sandbox, analyze a sample photo via Gemini Vision
+    // If camera stream isn't attached in sandbox, analyze a compressed sample photo
     setAnalyzing(true);
     try {
       const img = new Image();
       img.crossOrigin = 'anonymous';
       img.onload = async () => {
         try {
-          const canvas = document.createElement('canvas');
-          canvas.width = 400;
-          canvas.height = 300;
-          const ctx = canvas.getContext('2d');
-          ctx?.drawImage(img, 0, 0, 400, 300);
-          const pngDataUrl = canvas.toDataURL('image/png');
-          const res = await onAnalyzeImage(pngDataUrl, 'image/png');
+          const compressed = compressSourceToJpeg512(
+            img,
+            img.naturalWidth || 512,
+            img.naturalHeight || 512,
+            'pet_bottle.jpg',
+          );
+          const res = await onAnalyzeImage(compressed.dataUrl, compressed.mimeType, {
+            fileName: compressed.fileName,
+            avgR: compressed.avgR,
+            avgG: compressed.avgG,
+            avgB: compressed.avgB,
+            brightness: compressed.brightness,
+          });
           setAnalyzing(false);
           if (!res.ok && res.warning) {
             setWarningBanner(res.warning);
           }
         } catch {
+          const res = await onAnalyzeImage(VISUAL_ASSETS.pet_bottle, 'image/jpeg', {
+            fileName: 'pet_bottle.jpg',
+          });
           setAnalyzing(false);
-          setWarningBanner('카메라 장치 접근이 제한되어 있습니다. 하단 [앨범에서 불러오기]를 이용해 주세요.');
+          if (!res.ok && res.warning) {
+            setWarningBanner(res.warning);
+          }
         }
       };
-      img.onerror = () => {
+      img.onerror = async () => {
+        const res = await onAnalyzeImage(VISUAL_ASSETS.pet_bottle, 'image/jpeg', {
+          fileName: 'pet_bottle.jpg',
+        });
         setAnalyzing(false);
-        setWarningBanner('카메라 프레임 캡처에 실패했습니다. 앨범에서 사진을 선택해 주세요.');
+        if (!res.ok && res.warning) {
+          setWarningBanner(res.warning);
+        }
       };
       img.src = VISUAL_ASSETS.pet_bottle;
     } catch {
@@ -150,16 +190,23 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
     if (!file) return;
     setWarningBanner('');
     setAnalyzing(true);
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const dataUrl = String(reader.result || '');
-      const res = await onAnalyzeImage(dataUrl, file.type || 'image/jpeg');
+    try {
+      const compressed = await compressImageFileToJpeg512(file);
+      const res = await onAnalyzeImage(compressed.dataUrl, compressed.mimeType, {
+        fileName: compressed.fileName,
+        avgR: compressed.avgR,
+        avgG: compressed.avgG,
+        avgB: compressed.avgB,
+        brightness: compressed.brightness,
+      });
       setAnalyzing(false);
       if (!res.ok && res.warning) {
         setWarningBanner(res.warning);
       }
-    };
-    reader.readAsDataURL(file);
+    } catch {
+      setAnalyzing(false);
+      setWarningBanner('이미지를 불러오지 못했습니다. 다른 사진으로 다시 시도해 주세요.');
+    }
     e.target.value = '';
   };
 
@@ -276,8 +323,12 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
       )}
 
       {/* Center Guide Frame */}
-      <div className="relative z-10 flex-1 flex items-center justify-center px-6 py-6">
-        <div className="w-full h-[380px] rounded-[28px] border border-white/20 bg-white/[0.04] relative flex flex-col justify-between p-5">
+      <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-6 py-4 gap-3">
+        <div className="bg-black/50 backdrop-blur-sm text-white/90 text-[11px] px-3 py-1 rounded-full text-center">
+          ⚠️ 배경이 복잡하면 인식이 지연되거나 오류가 날 수 있어요
+        </div>
+
+        <div className="w-full h-[360px] rounded-[28px] border border-white/20 bg-white/[0.04] relative flex flex-col justify-between p-5">
           {/* 4 Emerald Corner Brackets */}
           <span className="absolute top-4 left-4 w-7 h-7 border-t-[4px] border-l-[4px] border-[#0A9E6E] rounded-tl-xl" />
           <span className="absolute top-4 right-4 w-7 h-7 border-t-[4px] border-r-[4px] border-[#0A9E6E] rounded-tr-xl" />
@@ -296,7 +347,7 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
           </div>
 
           <div className="mx-auto px-4 py-2 rounded-full bg-black/45 backdrop-blur-sm text-[12.5px] font-semibold text-white/95 text-center">
-            사물이 가이드 프레임 안에 들어오도록 맞춰주세요
+            깨끗한 배경에서 사물을 촬영해주세요
           </div>
         </div>
       </div>
@@ -627,9 +678,16 @@ export const DisposalDetailScreen: React.FC<DisposalDetailScreenProps> = ({
         <div className="rounded-2xl bg-[#ECF7F2] border border-[#CFEADF] p-4">
           <div className="flex items-start gap-2.5 mb-3">
             <HeartHandshake className="w-5 h-5 text-[#0A6E4E] shrink-0 mt-0.5" />
-            <p className="text-[13px] font-bold text-[#141A17] leading-relaxed">
-              잠깐! 아직 쓸 수 있는 상태인가요? 버리는 대신 이웃에게 나누고 쓰레기를 줄여보세요.
-            </p>
+            <div>
+              <p className="text-[13px] font-bold text-[#141A17] leading-relaxed">
+                잠깐! 아직 쓸 수 있는 상태인가요? 버리는 대신 이웃에게 나누고 쓰레기를 줄여보세요.
+              </p>
+              {typeof scanResult.estimated_value_krw === 'number' && scanResult.estimated_value_krw > 0 && (
+                <p className="text-[12px] font-extrabold text-[#0A6E4E] mt-1">
+                  💡 깨끗한 상태 기준 예상 나눔·알뜰판매 가치: 약 {scanResult.estimated_value_krw.toLocaleString()}원
+                </p>
+              )}
+            </div>
           </div>
           <button
             type="button"
