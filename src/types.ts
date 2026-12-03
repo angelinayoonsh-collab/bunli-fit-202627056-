@@ -1,0 +1,133 @@
+export type ScreenId =
+  | 'login'
+  | 'signup'
+  | 'location'
+  | 'home'
+  | 'camera'
+  | 'disposal_detail'
+  | 'market'
+  | 'item_detail'
+  | 'write_listing'
+  | 'chat_list'
+  | 'chat_room'
+  | 'calendar'
+  | 'map'
+  | 'fines'
+  | 'mypage'
+  | 'favorites';
+
+export type ListingCategory = '무료나눔' | '알뜰판매' | '나눔요청';
+
+export type HousingType = '아파트 · 오피스텔' | '빌라 · 단독 · 원룸';
+
+// Exact PostgreSQL `listings` table schema
+export interface Listing {
+  id: string;
+  title: string;
+  price_krw: number;
+  category: ListingCategory;
+  seller_name: string;
+  campus_zone: string;
+  urgency_badge: string;
+  image_url: string;
+  created_at: string;
+  isCompleted?: boolean;
+}
+
+export interface UserProfile {
+  nickname: string;
+  email: string;
+  district: string; // e.g., "인천 미추홀구 용현동"
+  gu: string;       // e.g., "미추홀구"
+  dong: string;     // e.g., "용현동"
+  lat: number;
+  lon: number;
+  radiusKm: number;
+  housingType: HousingType;
+  avatarUrl: string;
+  points: number;
+  aiScans: number;
+  shareCount: number;
+  savedKg: number;
+  fineSavedManwon: number;
+  circularTemp: number;
+  pushReminder: boolean;
+}
+
+export interface ScanResult {
+  id: string;
+  imageUrl: string;
+  item_name: string;
+  disposal_type: string;
+  confidence: number;
+  fine_warning: string;
+  steps: string[];
+  reusable_suggestion: boolean;
+  eco_weight_kg: number;
+  created_at: string;
+}
+
+export interface DoorPromiseData {
+  dayLabel: string;
+  timeText: string;
+  locationText: string;
+  passcode: string;
+  lat: number;
+  lon: number;
+}
+
+export interface PartnerReplyContext {
+  text?: string;
+  doorPromise?: DoorPromiseData;
+  ecoPayAmount?: number;
+  hasImage?: boolean;
+}
+
+export interface ChatMessage {
+  id: string;
+  sender: 'me' | 'partner' | 'system';
+  text?: string;
+  imageUrl?: string;
+  doorPromise?: DoorPromiseData;
+  ecoPayAmount?: number;
+  timeText: string;
+}
+
+export interface ChatThread {
+  id: string;
+  listingId: string;
+  listingTitle: string;
+  listingPriceKrw: number;
+  listingImageUrl: string;
+  sellerName?: string;
+  listingCategory?: ListingCategory;
+  listingCampusZone?: string;
+  listingUrgencyBadge?: string;
+  partnerName: string;
+  partnerDistrict: string;
+  partnerAvatar: string;
+  status: 'active' | 'completed';
+  unreadCount: number;
+  lastTimeText: string;
+  messages: ChatMessage[];
+}
+
+export interface NotificationItem {
+  id: string;
+  title: string;
+  body: string;
+  time: string;
+  read: boolean;
+  targetScreen?: ScreenId;
+}
+
+export interface RecyclingBin {
+  id: string;
+  name: string;
+  types: Array<'폐건전지·형광등' | '소형가전' | '의류수거함' | '투명페트병'>;
+  lat: number;
+  lon: number;
+  distanceMeters: number;
+  walkMinutes: number;
+  warningText: string;
+}

@@ -1,0 +1,6 @@
+{
+  "name": "분리핏 (BoonriFit)",
+  "description": "AI 분리배출 판독 · 우리 동네 순환 나눔 · 수거 요일 & 수거함 지도 웹앱",
+  "requestFramePermissions": ["camera", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
