@@ -58,6 +58,7 @@ export interface ScanResult {
   id: string;
   imageUrl: string;
   item_name: string;
+  material_type?: string;
   disposal_type: string;
   confidence: number;
   fine_warning: string;

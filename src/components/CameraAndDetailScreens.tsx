@@ -61,9 +61,9 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
 
   // 3-step quick O/X modal state
   const [qStep, setQStep] = useState<1 | 2 | 3>(1);
-  const [qMaterial, setQMaterial] = useState<'plastic' | 'paper' | 'glass_can' | 'electronics'>('plastic');
+  const [qMaterial, setQMaterial] = useState<'pet' | 'plastic' | 'paper' | 'can' | 'electronics'>('pet');
   const [qClean, setQClean] = useState<boolean>(true);
-  const [qReusable, setQReusable] = useState<boolean>(false);
+  const [, setQReusable] = useState<boolean>(false);
 
   useEffect(() => {
     let stream: MediaStream | null = null;
@@ -213,19 +213,36 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
   const finishQuickQuestions = (reusable: boolean) => {
     setQReusable(reusable);
     const mapByMaterial = {
-      plastic: {
-        item_name: qClean ? '세척된 투명 페트병 / 플라스틱 용기' : '오염된 플라스틱 배달 용기',
-        disposal_type: qClean ? '투명페트병 · 플라스틱 전용 분리배출' : '기름기 미제거 시 일반 종량제 봉투 배출',
-        fine_warning: '이물질이 묻은 채로 재활용함에 넣으면 선별이 거부되며 과태료 10만 원 대상이 됩니다.',
+      pet: {
+        item_name: qClean ? '투명 생수 페트병' : '오염된 페트병',
+        material_type: qClean ? '투명 페트병' : '일반쓰레기 (종량제봉투)',
+        disposal_type: qClean ? '투명 페트병 전용 수거함' : '일반쓰레기 (종량제봉투)',
+        fine_warning: '라벨을 제거하지 않거나 일반 플라스틱과 섞어 배출하면 과태료 10만 원 대상이 됩니다.',
         steps: [
-          '내용물을 비우고 주방세제로 이물질을 헹구기',
-          '비닐 라벨과 뚜껑 고리를 분리하기',
-          qClean ? '압착하여 플라스틱 전용 수거함에 배출하기' : '지워지지 않는 오염 용기는 종량제 봉투에 버리기',
+          '내용물을 비우고 물로 내부를 깨끗이 헹구기',
+          '비닐 라벨과 뚜껑 고리를 떼어 비닐류로 분리하기',
+          qClean
+            ? '찌그러뜨려 뚜껑을 닫고 투명 페트병 전용 수거함에 배출하기'
+            : '세척되지 않는 오염 용기는 종량제 봉투에 버리기',
+        ],
+      },
+      plastic: {
+        item_name: qClean ? '플라스틱 배달용기' : '기름 오염 배달용기',
+        material_type: qClean ? '플라스틱 (PP)' : '일반쓰레기 (종량제봉투)',
+        disposal_type: qClean ? '일반 플라스틱류 수거함' : '일반쓰레기 (종량제봉투)',
+        fine_warning: '기름이나 음식물이 묻은 채 재활용함에 넣으면 선별이 거부되며 과태료 10만 원 대상이 됩니다.',
+        steps: [
+          '주방세제로 기름때와 음식물 이물질을 씻어내기',
+          '부착된 스티커나 비닐 덮개를 떼어내기',
+          qClean
+            ? '일반 플라스틱류 수거함에 깨끗이 배출하기'
+            : '지워지지 않는 오염 용기는 종량제 봉투에 버리기',
         ],
       },
       paper: {
-        item_name: qClean ? '택배 종이박스 / 깨끗한 종이류' : '코팅 종이 · 영수증 · 기름 묻은 종이',
-        disposal_type: qClean ? '종이류 전용 수거함 배출' : '일반쓰레기(종량제 봉투) 배출',
+        item_name: qClean ? '택배 종이박스' : '코팅 종이 · 영수증',
+        material_type: qClean ? '종이류' : '일반쓰레기 (종량제봉투)',
+        disposal_type: qClean ? '종이류 전용 수거함' : '일반쓰레기 (종량제봉투)',
         fine_warning: '비닐 코팅지·영수증을 종이에 섞으면 재활용 공정에 차질이 생겨 혼합 배출 대상이 됩니다.',
         steps: [
           '송장 스티커와 비닐 테이프를 완전히 떼어내기',
@@ -233,19 +250,21 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
           qClean ? '박스를 납작하게 펼쳐 종이류에 배출하기' : '코팅지·영수증은 종량제 봉투에 버리기',
         ],
       },
-      glass_can: {
-        item_name: '음료 캔 · 유리병 용기',
-        disposal_type: '캔류 / 유리병 색상별 전용 수거함',
-        fine_warning: '깨진 유리병을 일반 재활용함에 넣으면 수거자 부상 위험 및 혼합 배출 과태료 대상입니다.',
+      can: {
+        item_name: '알루미늄 음료 캔',
+        material_type: '캔류 (알루미늄·철)',
+        disposal_type: '캔류 전용 수거함',
+        fine_warning: '캔 내부에 담배꽁초 등 이물질을 넣으면 재활용 선별 거부 및 혼합 배출 과태료 대상입니다.',
         steps: [
           '내용물을 완전히 비우고 물로 가볍게 헹구기',
           '담배꽁초 등 이물질이 들어가지 않게 확인하기',
-          '깨지지 않게 조심해 캔/병 수거함에 분리 배출하기',
+          '찌그러뜨려 캔류 전용 수거함에 분리 배출하기',
         ],
       },
       electronics: {
-        item_name: '소형 가전 · 폐건전지 · 보조배터리',
-        disposal_type: '동네 폐건전지·소형가전 전용 스마트 수거함',
+        item_name: '소형 생활가전',
+        material_type: '소형가전',
+        disposal_type: '동네 소형가전 전용 수거함',
         fine_warning: '배터리·소형가전을 종량제 봉투에 버리면 화재 위험 및 과태료 10만 원이 부과됩니다.',
         steps: [
           '전원 코드를 묶고 분리 가능한 배터리는 따로 분리하기',
@@ -259,6 +278,7 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
       id: `quick-${Date.now()}`,
       imageUrl: qMaterial === 'electronics' ? VISUAL_ASSETS.airfryer : VISUAL_ASSETS.pet_bottle,
       item_name: mapByMaterial.item_name,
+      material_type: mapByMaterial.material_type,
       disposal_type: mapByMaterial.disposal_type,
       confidence: 95.0,
       fine_warning: mapByMaterial.fine_warning,
@@ -428,9 +448,10 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
                 </h3>
                 <div className="grid grid-cols-2 gap-2.5">
                   {[
-                    { id: 'plastic', label: '🥤 페트병·플라스틱' },
+                    { id: 'pet', label: '💧 투명 생수 페트병' },
+                    { id: 'plastic', label: '🍱 배달용기·플라스틱' },
                     { id: 'paper', label: '📦 종이·택배박스' },
-                    { id: 'glass_can', label: '🥫 캔·유리병' },
+                    { id: 'can', label: '🥫 알루미늄 캔' },
                     { id: 'electronics', label: '🔋 건전지·소형가전' },
                   ].map((opt) => (
                     <button
@@ -440,7 +461,7 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
                         setQMaterial(opt.id as typeof qMaterial);
                         setQStep(2);
                       }}
-                      className="h-14 px-3 rounded-2xl border border-[#DCE3DF] bg-[#F7F9F8] hover:border-[#0A6E4E] hover:bg-[#EAF7F1] font-bold text-[13.5px] text-left cursor-pointer"
+                      className="h-12 px-3 rounded-2xl border border-[#DCE3DF] bg-[#F7F9F8] hover:border-[#0A6E4E] hover:bg-[#EAF7F1] font-bold text-[13px] text-left cursor-pointer"
                     >
                       {opt.label}
                     </button>
@@ -610,13 +631,26 @@ export const DisposalDetailScreen: React.FC<DisposalDetailScreenProps> = ({
 
         {/* Identified Item Card */}
         <div className="rounded-2xl bg-white border border-[#E5EBE7] p-4">
-          <div className="text-[11.5px] font-semibold text-[#5C6660] mb-1">판독된 품목</div>
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <span className="text-[11.5px] font-semibold text-[#5C6660]">판독된 품목</span>
+            {scanResult.material_type && (
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-[11.5px] font-extrabold ${
+                  scanResult.material_type.includes('일반쓰레기')
+                    ? 'bg-[#FEF2F2] text-[#C83E3B] border border-[#FADBD9]'
+                    : 'bg-[#2D6A4F] text-white'
+                }`}
+              >
+                {scanResult.material_type}
+              </span>
+            )}
+          </div>
           <h2 className="text-[20px] font-extrabold text-[#141A17] mb-2.5">
             {scanResult.item_name}
           </h2>
           <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#EAF7F1] text-[#0A6E4E] text-[12px] font-bold">
             <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-            <span>지정 배출 유형: {scanResult.disposal_type}</span>
+            <span>배출 방법: {scanResult.disposal_type}</span>
           </div>
         </div>
 

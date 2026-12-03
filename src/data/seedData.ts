@@ -218,7 +218,8 @@ export const INITIAL_SCAN_HISTORY: ScanResult[] = [
     id: 'scan-1',
     imageUrl: VISUAL_ASSETS.pet_bottle,
     item_name: '라벨 부착 음료 페트병',
-    disposal_type: '세척 후 투명페트병 전용 분리배출',
+    material_type: '투명 페트병',
+    disposal_type: '투명 페트병 전용 수거함',
     confidence: 98.4,
     fine_warning: '내용물을 비우지 않거나 일반쓰레기와 혼합 배출 시 과태료 10만 원이 부과될 수 있어요',
     steps: [
@@ -234,7 +235,8 @@ export const INITIAL_SCAN_HISTORY: ScanResult[] = [
     id: 'scan-2',
     imageUrl: VISUAL_ASSETS.tumbler,
     item_name: '스텐 텀블러',
-    disposal_type: '고철류 / 실리콘 패킹 분리 후 배출 (또는 나눔 권장)',
+    material_type: '캔류 (알루미늄·철)',
+    disposal_type: '고철류 분리배출 (또는 이웃 나눔)',
     confidence: 96.8,
     fine_warning: '실리콘·플라스틱 뚜껑을 분리하지 않고 고철에 넣으면 재활용 선별이 거부될 수 있어요',
     steps: [
@@ -250,7 +252,8 @@ export const INITIAL_SCAN_HISTORY: ScanResult[] = [
     id: 'scan-3',
     imageUrl: VISUAL_ASSETS.airfryer,
     item_name: '미니 에어프라이어',
-    disposal_type: '소형 폐가전 전용 수거함 또는 무상방문수거',
+    material_type: '소형가전',
+    disposal_type: '소형 폐가전 전용 수거함',
     confidence: 97.2,
     fine_warning: '소형 가전을 종량제 봉투에 버리거나 스티커 없이 무단 배출 시 과태료 20만 원이 부과돼요',
     steps: [

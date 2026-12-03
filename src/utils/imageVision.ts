@@ -117,6 +117,49 @@ export function compressImageFileToJpeg512(file: File): Promise<CompressedImageR
   });
 }
 
+// Separate, independent single-material fallback builders (never merging 투명 페트병 and 일반 플라스틱)
+function buildClearPetFallback(imageUrl: string, district: string): ScanResult {
+  return {
+    id: `scan-${Date.now()}`,
+    imageUrl,
+    item_name: '투명 페트병 (생수·음료병)',
+    material_type: '투명 페트병',
+    disposal_type: `${district} 기준 투명 페트병 전용 수거함`,
+    confidence: 96.4,
+    fine_warning: '라벨을 떼지 않거나 일반 플라스틱과 섞어 배출하면 선별 거부 및 과태료 10만 원 대상이 됩니다.',
+    steps: [
+      '병 안의 남은 음료와 물기를 완전히 비우고 헹구기',
+      '겉면 비닐 라벨과 병목 고리를 떼어 비닐류로 분리하기',
+      '찌그러뜨려 뚜껑을 닫고 투명 페트병 전용 수거함에 배출하기',
+    ],
+    reusable_suggestion: false,
+    eco_weight_kg: 0.2,
+    estimated_value_krw: 0,
+    created_at: new Date().toISOString(),
+  };
+}
+
+function buildGeneralPlasticFallback(imageUrl: string, district: string): ScanResult {
+  return {
+    id: `scan-${Date.now()}`,
+    imageUrl,
+    item_name: '플라스틱 (배달용기·생활용품)',
+    material_type: '플라스틱 (PP)',
+    disposal_type: `${district} 기준 일반 플라스틱류 수거함`,
+    confidence: 95.3,
+    fine_warning: '기름기와 음식물을 씻지 않고 넣으면 재활용이 불가능하며, 세척 불가한 오염 용기는 종량제 봉투로 버려야 해요.',
+    steps: [
+      '배달용기·반찬통 내부 음식물을 닦고 세제로 헹구기',
+      '비닐 덮개나 스티커 등 다른 재질 부품을 떼어내기',
+      '투명 페트병 함이 아닌 일반 플라스틱류 수거함에 배출하기',
+    ],
+    reusable_suggestion: false,
+    eco_weight_kg: 0.3,
+    estimated_value_krw: 0,
+    created_at: new Date().toISOString(),
+  };
+}
+
 export function buildSmartFallbackScanResult(
   imageUrl: string,
   district: string,
@@ -134,22 +177,73 @@ export function buildSmartFallbackScanResult(
   const b = hints?.avgB ?? 152;
   const brightness = hints?.brightness ?? 153;
 
-  // 1. Keyword inference from uploaded filename if informative
-  if (/(pet|bottle|water|생수|페트|음료)/.test(name)) {
+  // 1. Strict single-material keyword inference
+  if (/(dirty|oil|stain|broken|trash|receipt|mirror|toothbrush|오염|기름|깨진|영수증|거울|칫솔|일반쓰레기)/.test(name)) {
     return {
       id: `scan-${Date.now()}`,
       imageUrl,
-      item_name: '투명 음료 페트병',
-      disposal_type: `${district} 기준 투명페트병 전용 분리배출`,
-      confidence: 95.8,
-      fine_warning: '라벨을 제거하지 않거나 내용물을 비우지 않고 혼합 배출 시 과태료 10만 원이 부과될 수 있어요.',
+      item_name: '오염·파손 폐기물',
+      material_type: '일반쓰레기 (종량제봉투)',
+      disposal_type: '일반쓰레기 (종량제봉투)',
+      confidence: 95.7,
+      fine_warning: '세척되지 않은 기름 오염 용기나 깨진 유리를 재활용함에 섞으면 혼합 배출 과태료 10만 원이 부과될 수 있어요.',
       steps: [
-        '병 안의 남은 음료와 이물질을 물로 헹구기',
-        '겉면 비닐 라벨과 병목 고리를 떼어 비닐류로 분리하기',
-        '찌그러뜨려 뚜껑을 닫고 투명페트병 전용함에 배출하기',
+        '재활용 세척이 불가능한 오염·복합재질인지 확인하기',
+        '깨진 유리나 날카로운 부분은 신문지로 여러 겹 감싸기',
+        '재활용함이 아닌 일반 종량제 봉투에 담아 배출하기',
+      ],
+      reusable_suggestion: false,
+      eco_weight_kg: 0.3,
+      estimated_value_krw: 0,
+      created_at: new Date().toISOString(),
+    };
+  }
+
+  if (/(pet|water|mineral|생수|페트|투명)/.test(name)) {
+    return buildClearPetFallback(imageUrl, district);
+  }
+
+  if (/(delivery|yogurt|shampoo|detergent|plastic|container|cup|배달|반찬|샴푸|세제|요거트|플라스틱|용기)/.test(name)) {
+    return buildGeneralPlasticFallback(imageUrl, district);
+  }
+
+  if (/(milk|carton|juice|우유|두유|주스팩|종이팩)/.test(name)) {
+    return {
+      id: `scan-${Date.now()}`,
+      imageUrl,
+      item_name: '우유팩',
+      material_type: '종이팩 (우유·주스팩)',
+      disposal_type: `${district} 기준 종이팩 전용 수거함`,
+      confidence: 95.6,
+      fine_warning: '일반 종이류와 섞으면 재활용 공정이 달라 폐기되므로 반드시 종이팩 전용함에 따로 배출해 주세요.',
+      steps: [
+        '내용물을 비우고 물로 깨끗이 헹군 뒤 펼치기',
+        '플라스틱 빨대나 마개는 떼어내 별도 분리하기',
+        '햇볕에 말려 종이팩 전용 수거함에 배출하기',
       ],
       reusable_suggestion: false,
       eco_weight_kg: 0.2,
+      estimated_value_krw: 0,
+      created_at: new Date().toISOString(),
+    };
+  }
+
+  if (/(vinyl|wrapper|bag|pouch|비닐|과자봉지|에어캡)/.test(name)) {
+    return {
+      id: `scan-${Date.now()}`,
+      imageUrl,
+      item_name: '포장 비닐봉투',
+      material_type: '비닐류',
+      disposal_type: `${district} 기준 비닐류 전용 수거함`,
+      confidence: 94.8,
+      fine_warning: '음식물이나 물기가 묻은 비닐은 재활용이 불가능하므로 씻기지 않으면 일반 종량제 봉투로 버려야 해요.',
+      steps: [
+        '비닐 안에 남은 부스러기나 이물질 털어내기',
+        '기름·소스 묻은 부분은 물로 씻거나 가위로 잘라내기',
+        '흩날리지 않게 한데 모아 비닐류 수거함에 배출하기',
+      ],
+      reusable_suggestion: false,
+      eco_weight_kg: 0.1,
       estimated_value_krw: 0,
       created_at: new Date().toISOString(),
     };
@@ -159,9 +253,10 @@ export function buildSmartFallbackScanResult(
     return {
       id: `scan-${Date.now()}`,
       imageUrl,
-      item_name: '택배 종이박스 · 깨끗한 종이류',
-      disposal_type: `${district} 기준 종이류 전용 분리배출`,
-      confidence: 94.6,
+      item_name: '택배 종이박스',
+      material_type: '종이류',
+      disposal_type: `${district} 기준 종이류 전용 수거함`,
+      confidence: 95.1,
       fine_warning: '비닐 테이프·송장 스티커나 코팅 종이를 제거하지 않으면 재활용 선별이 거부될 수 있어요.',
       steps: [
         '송장 스티커와 비닐 테이프를 완전히 떼어내기',
@@ -175,56 +270,38 @@ export function buildSmartFallbackScanResult(
     };
   }
 
-  if (/(tumbler|mug|cup|텀블러|머그|컵)/.test(name)) {
+  if (/(tumbler|mug|can|aluminum|tin|텀블러|캔|음료캔|부탄)/.test(name)) {
     return {
       id: `scan-${Date.now()}`,
       imageUrl,
-      item_name: '다회용 텀블러 · 머그컵',
-      disposal_type: '고철류 / 도자기 불연성 구분 배출 (깨끗하면 나눔 추천)',
-      confidence: 95.2,
-      fine_warning: '스텐 텀블러의 플라스틱 뚜껑·실리콘 패킹을 분리하지 않으면 고철 재활용이 어렵습니다.',
-      steps: [
-        '본체와 플라스틱 뚜껑, 실리콘 패킹을 각각 분리하기',
-        '내부 물기를 제거해 재질별 수거함에 배출하기',
-        '파손 없이 깨끗하다면 동네 마켓에 3,000원 알뜰판매 또는 무료나눔하기',
-      ],
-      reusable_suggestion: true,
-      eco_weight_kg: 0.4,
-      estimated_value_krw: 3000,
-      created_at: new Date().toISOString(),
-    };
-  }
-
-  if (/(can|aluminum|tin|캔|음료캔|부탄)/.test(name)) {
-    return {
-      id: `scan-${Date.now()}`,
-      imageUrl,
-      item_name: '알루미늄·철 캔 용기',
-      disposal_type: `${district} 기준 캔·고철류 전용 분리배출`,
+      item_name: '알루미늄 음료 캔',
+      material_type: '캔류 (알루미늄·철)',
+      disposal_type: `${district} 기준 캔·고철류 전용 수거함`,
       confidence: 96.1,
       fine_warning: '캔 내부에 담배꽁초 등 이물질을 넣거나 가스를 비우지 않으면 과태료·화재 위험이 있어요.',
       steps: [
         '내용물을 완전히 비우고 물로 헹구기',
         '플라스틱 뚜껑 등 다른 재질 부품을 떼어내기',
-        '찌그러뜨려 캔·고철류 전용 수거함에 배출하기',
+        '찌그러뜨려 캔류 전용 수거함에 배출하기',
       ],
-      reusable_suggestion: false,
+      reusable_suggestion: name.includes('tumbler') || name.includes('텀블러'),
       eco_weight_kg: 0.2,
-      estimated_value_krw: 0,
+      estimated_value_krw: name.includes('tumbler') || name.includes('텀블러') ? 3000 : 0,
       created_at: new Date().toISOString(),
     };
   }
 
-  if (/(glass|jar|유리|병)/.test(name)) {
+  if (/(glass|jar|유리|소주병|맥주병)/.test(name)) {
     return {
       id: `scan-${Date.now()}`,
       imageUrl,
-      item_name: '유리병 · 유리 용기',
-      disposal_type: `${district} 기준 유리병류 전용 분리배출`,
-      confidence: 94.9,
+      item_name: '투명 유리병',
+      material_type: '유리병',
+      disposal_type: `${district} 기준 유리병 전용 수거함`,
+      confidence: 95.0,
       fine_warning: '깨진 유리·거울·도자기는 재활용이 불가하므로 신문지에 감싸 종량제 봉투로 버려야 해요.',
       steps: [
-        '병뚜껑(금속/플라스틱)을 떼어 별도 분리하기',
+        '병뚜껑(금속)을 떼어 별도 분리하기',
         '내부 내용물을 헹궈 비우고 깨지지 않게 보관하기',
         '색상별 유리병 수거함에 조심해서 투입하기',
       ],
@@ -235,14 +312,15 @@ export function buildSmartFallbackScanResult(
     };
   }
 
-  if (/(cloth|shirt|bag|tote|의류|옷|가방|에코백)/.test(name)) {
+  if (/(cloth|shirt|tote|의류|옷|에코백|원단)/.test(name)) {
     return {
       id: `scan-${Date.now()}`,
       imageUrl,
-      item_name: '깨끗한 의류 · 패브릭 잡화',
-      disposal_type: '동네 의류수거함 배출 또는 무료나눔 권장',
-      confidence: 94.4,
-      fine_warning: '젖은 옷이나 솜이불·베개는 의류수거함에 넣을 수 없으며 대형폐기물·종량제 대상입니다.',
+      item_name: '면 에코백',
+      material_type: '의류·원단',
+      disposal_type: '동네 의류수거함 (깨끗하면 무료나눔 추천)',
+      confidence: 94.5,
+      fine_warning: '젖은 옷이나 솜이불·베개는 의류수거함에 넣을 수 없으며 종량제·대형폐기물 대상입니다.',
       steps: [
         '오염이나 찢어진 부분이 없는지 상태 확인하기',
         '주머니 속 영수증·동전 등 소지품 비우기',
@@ -259,14 +337,15 @@ export function buildSmartFallbackScanResult(
     return {
       id: `scan-${Date.now()}`,
       imageUrl,
-      item_name: '소형 생활가전 · 전자제품',
+      item_name: '소형 생활가전',
+      material_type: '소형가전',
       disposal_type: '동네 소형가전 전용 수거함 (작동 시 알뜰판매 추천)',
       confidence: 95.5,
       fine_warning: '배터리가 내장된 소형가전을 종량제 봉투에 버리면 화재 위험 및 과태료 10만 원 부과 대상이에요.',
       steps: [
         '전원 선을 정리하고 분리 가능한 배터리는 따로 빼기',
         '표면 먼지와 물기를 깨끗이 닦아내기',
-        '정상 작동 시 5,000원대 알뜰판매, 고장 시 소형가전 수거함 배출하기',
+        '정상 작동 시 알뜰판매, 고장 시 소형가전 수거함 배출하기',
       ],
       reusable_suggestion: true,
       eco_weight_kg: 1.5,
@@ -275,66 +354,47 @@ export function buildSmartFallbackScanResult(
     };
   }
 
-  // 2. Visual color-tone inference when filename is generic (e.g. camera capture or IMG_xxx)
+  // 2. Visual color-tone fallback when filename is generic (e.g. camera_capture.jpg)
   const maxChannel = Math.max(r, g, b);
   const minChannel = Math.min(r, g, b);
   const saturation = maxChannel - minChannel;
 
-  // Warm brownish / kraft cardboard tone
-  if (r > g + 12 && g > b + 12 && brightness > 80 && brightness < 210) {
+  // Warm kraft cardboard brown -> 종이류
+  if (r > g + 14 && g > b + 12 && brightness > 85 && brightness < 205) {
     return {
       id: `scan-${Date.now()}`,
       imageUrl,
-      item_name: '종이 · 원목 또는 골판지 생활용품',
-      disposal_type: `${district} 기준 종이류 분리배출 (가구·소품은 나눔 가능)`,
-      confidence: 93.4,
-      fine_warning: '비닐 코팅·테이프가 붙은 종이나 오염된 배달 박스를 섞어 버리면 혼합 배출 과태료 주의가 필요해요.',
+      item_name: '골판지 종이박스',
+      material_type: '종이류',
+      disposal_type: `${district} 기준 종이류 전용 수거함`,
+      confidence: 93.8,
+      fine_warning: '비닐 테이프와 송장 스티커를 떼지 않고 버리면 재활용 선별이 거부될 수 있어요.',
       steps: [
-        '겉면 비닐 테이프·스티커 등 다른 재질 제거하기',
-        '재활용 가능한 깨끗한 종이인지 확인하기',
-        '납작하게 접어 종이류에 배출하거나 소품이면 무료나눔하기',
-      ],
-      reusable_suggestion: true,
-      eco_weight_kg: 0.7,
-      estimated_value_krw: 2000,
-      created_at: new Date().toISOString(),
-    };
-  }
-
-  // Greenish / botanical or eco-packaging tone
-  if (g >= r && g >= b && saturation > 16) {
-    return {
-      id: `scan-${Date.now()}`,
-      imageUrl,
-      item_name: '플라스틱 용기 · 생활 소품',
-      disposal_type: `${district} 기준 플라스틱류 분리배출`,
-      confidence: 94.1,
-      fine_warning: '내용물이나 라벨이 남아 있는 상태로 배출하면 재활용 선별이 거부될 수 있어요.',
-      steps: [
-        '내부 잔여물을 비우고 흐르는 물로 깨끗이 헹구기',
-        '부착된 비닐 라벨과 뚜껑을 분리해 배출하기',
-        '부피를 줄여 플라스틱 전용 수거함에 넣기',
+        '겉면 비닐 테이프와 택배 송장 스티커 제거하기',
+        '음식물이나 기름이 묻은 오염 부위 잘라내기',
+        '납작하게 펼쳐 종이류 전용 수거함에 배출하기',
       ],
       reusable_suggestion: false,
-      eco_weight_kg: 0.3,
+      eco_weight_kg: 0.6,
       estimated_value_krw: 0,
       created_at: new Date().toISOString(),
     };
   }
 
-  // Low-saturation dark/metallic neutral tone -> small appliance / metal / tumbler
-  if (saturation < 22 && brightness < 135) {
+  // Dark neutral metallic/grey -> 소형가전
+  if (saturation < 22 && brightness < 125) {
     return {
       id: `scan-${Date.now()}`,
       imageUrl,
-      item_name: '소형 가전 · 금속류 생활용품',
-      disposal_type: '소형가전·고철류 전용 수거함 (작동 시 나눔·판매 가능)',
-      confidence: 93.8,
-      fine_warning: '소형 가전 및 배터리를 일반 종량제 봉투에 버리면 화재 위험 및 과태료 대상이 됩니다.',
+      item_name: '소형 전자기기',
+      material_type: '소형가전',
+      disposal_type: '동네 소형가전 전용 수거함',
+      confidence: 93.9,
+      fine_warning: '소형 가전 및 배터리를 일반 종량제 봉투에 버리면 화재 위험 및 과태료 10만 원 대상이 됩니다.',
       steps: [
-        '분리 가능한 배터리나 고무·플라스틱 부품 분리하기',
-        '이물질을 닦아내고 정상 작동 여부 확인하기',
-        '재사용 가능하면 알뜰판매, 폐기 시 전용 수거함에 배출하기',
+        '분리 가능한 배터리나 전원 케이블 따로 정리하기',
+        '외부 먼지를 닦고 정상 작동 여부 확인하기',
+        '작동 시 알뜰판매, 폐기 시 소형가전 전용 수거함 배출하기',
       ],
       reusable_suggestion: true,
       eco_weight_kg: 1.2,
@@ -343,22 +403,11 @@ export function buildSmartFallbackScanResult(
     };
   }
 
-  // Bright / translucent / cool tone -> clear PET / plastic / reusable container
-  return {
-    id: `scan-${Date.now()}`,
-    imageUrl,
-    item_name: '플라스틱 · 투명 페트 용기',
-    disposal_type: `${district} 기준 투명페트병·플라스틱 분리배출`,
-    confidence: 94.7,
-    fine_warning: '음식물·기름 얼룩이나 비닐 라벨이 남아 있으면 일반 종량제 봉투로 구분 배출해야 해요.',
-    steps: [
-      '내용물을 완전히 비우고 물로 가볍게 헹구기',
-      '라벨 및 다른 재질 뚜껑·고리를 분리하기',
-      '압착하여 플라스틱·투명페트병 전용 수거함에 배출하기',
-    ],
-    reusable_suggestion: brightness > 170,
-    eco_weight_kg: 0.3,
-    estimated_value_krw: brightness > 170 ? 2000 : 0,
-    created_at: new Date().toISOString(),
-  };
+  // Clear/cool bright tone -> 투명 페트병 (completely separated from 일반 플라스틱)
+  if (brightness >= 165 && b >= r - 6) {
+    return buildClearPetFallback(imageUrl, district);
+  }
+
+  // Colored / opaque plastic container -> 플라스틱 (PP)
+  return buildGeneralPlasticFallback(imageUrl, district);
 }

@@ -639,6 +639,7 @@ export default function App() {
         is_object?: boolean;
         non_object_reason?: string;
         item_name?: string;
+        material_type?: string;
         disposal_type?: string;
         confidence?: number;
         fine_warning?: string;
@@ -666,6 +667,7 @@ export default function App() {
         id: `scan-${Date.now()}`,
         imageUrl: dataUrl,
         item_name: data.item_name,
+        material_type: data.material_type || undefined,
         disposal_type: data.disposal_type || `${profile.district} 기준 분리배출`,
         confidence: typeof data.confidence === 'number' ? data.confidence : 96.4,
         fine_warning:
