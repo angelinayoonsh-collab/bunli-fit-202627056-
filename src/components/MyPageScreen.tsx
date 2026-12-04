@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronRight,
   Check,
@@ -9,11 +9,19 @@ import {
   Loader2,
   Camera,
   Thermometer,
+  Search,
 } from 'lucide-react';
 import { HousingType, Listing, ScanResult, ScreenId, UserProfile } from '../types';
 import { PROFILE_AVATAR_PRESETS, VISUAL_ASSETS } from '../data/mockVisuals';
-import { KOREAN_DISTRICTS } from '../data/districts';
 import { formatRelativeTime } from '../data/seedData';
+import { ListingThumbnail } from './MarketScreens';
+import {
+  BeopjeongdongEntry,
+  getCachedBeopjeongdongEntries,
+  loadBeopjeongdongEntries,
+  resolveFallbackCoordsForEntry,
+  searchBeopjeongdong,
+} from '../utils/beopjeongdong';
 
 interface MyPageScreenProps {
   profile: UserProfile;
@@ -49,9 +57,28 @@ export const MyPageScreen: React.FC<MyPageScreenProps> = ({
   // Edit profile form state
   const [editNickname, setEditNickname] = useState(profile.nickname);
   const [editDistrict, setEditDistrict] = useState(profile.district);
+  const [editGu, setEditGu] = useState(profile.gu);
+  const [editDong, setEditDong] = useState(profile.dong);
+  const [editLat, setEditLat] = useState(profile.lat);
+  const [editLon, setEditLon] = useState(profile.lon);
+  const [districtQuery, setDistrictQuery] = useState('');
+  const [beopjeongdongList, setBeopjeongdongList] = useState<BeopjeongdongEntry[]>(() =>
+    getCachedBeopjeongdongEntries(),
+  );
   const [editHousing, setEditHousing] = useState<HousingType>(profile.housingType);
   const [editAvatarUrl, setEditAvatarUrl] = useState(profile.avatarUrl || VISUAL_ASSETS.avatar_tree);
   const avatarFileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!showEditModal || beopjeongdongList.length > 0) return;
+    let mounted = true;
+    loadBeopjeongdongEntries().then((entries) => {
+      if (mounted) setBeopjeongdongList(entries);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [showEditModal, beopjeongdongList.length]);
 
   const myListings = listings.filter((l) => l.seller_name === profile.nickname);
 
@@ -87,15 +114,14 @@ export const MyPageScreen: React.FC<MyPageScreenProps> = ({
 
   const handleSaveProfile = (e: React.FormEvent) => {
     e.preventDefault();
-    const matched = KOREAN_DISTRICTS.find((d) => d.fullName === editDistrict);
     const tokens = editDistrict.trim().split(' ');
     onUpdateProfile({
       nickname: editNickname.trim() || profile.nickname,
       district: editDistrict.trim() || profile.district,
-      gu: matched?.gu || tokens[1] || profile.gu,
-      dong: matched?.dong || tokens[tokens.length - 1] || profile.dong,
-      lat: matched?.lat ?? profile.lat,
-      lon: matched?.lon ?? profile.lon,
+      gu: editGu || tokens[1] || profile.gu,
+      dong: editDong || tokens[tokens.length - 1] || profile.dong,
+      lat: editLat ?? profile.lat,
+      lon: editLon ?? profile.lon,
       housingType: editHousing,
       avatarUrl: editAvatarUrl || VISUAL_ASSETS.avatar_tree,
     });
@@ -143,6 +169,11 @@ export const MyPageScreen: React.FC<MyPageScreenProps> = ({
               onClick={() => {
                 setEditNickname(profile.nickname);
                 setEditDistrict(profile.district);
+                setEditGu(profile.gu);
+                setEditDong(profile.dong);
+                setEditLat(profile.lat);
+                setEditLon(profile.lon);
+                setDistrictQuery('');
                 setEditHousing(profile.housingType);
                 setEditAvatarUrl(profile.avatarUrl || VISUAL_ASSETS.avatar_tree);
                 setShowEditModal(true);
@@ -465,21 +496,90 @@ export const MyPageScreen: React.FC<MyPageScreenProps> = ({
             </div>
 
             <div>
-              <label className="block text-[12.5px] font-bold text-[#141A17] mb-1">거주 동네</label>
-              <select
-                value={editDistrict}
-                onChange={(e) => setEditDistrict(e.target.value)}
-                className="w-full h-11 px-3 rounded-xl bg-[#F5F7F6] border border-[#DCE3DF] text-[13.5px]"
-              >
-                {!KOREAN_DISTRICTS.some((d) => d.fullName === editDistrict) && (
-                  <option value={editDistrict}>{editDistrict}</option>
+              <label className="block text-[12.5px] font-bold text-[#141A17] mb-1">
+                동네 이름 직접 검색
+              </label>
+              <div className="relative mb-1.5">
+                <Search className="w-4 h-4 text-[#6B756F] absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={districtQuery}
+                  onChange={(e) => setDistrictQuery(e.target.value)}
+                  placeholder="동·읍·면·리 검색 (예: 논현동, 역삼동, 매탄동)"
+                  className="w-full h-10 pl-9 pr-8 rounded-xl bg-[#F5F7F6] border border-[#DCE3DF] text-[13px] focus:outline-none focus:border-[#2D6A4F] focus:bg-white"
+                />
+                {districtQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setDistrictQuery('')}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#6B756F] cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
                 )}
-                {KOREAN_DISTRICTS.map((d) => (
-                  <option key={d.fullName} value={d.fullName}>
-                    {d.fullName}
-                  </option>
-                ))}
-              </select>
+              </div>
+              {districtQuery.trim().length > 0 && (
+                <div className="mb-2 max-h-40 overflow-y-auto rounded-xl border border-[#DCE3DF] bg-white divide-y divide-[#EEF2EF] shadow-sm">
+                  {(() => {
+                    const results = searchBeopjeongdong(beopjeongdongList, districtQuery, 15);
+                    if (results.length === 0) {
+                      return (
+                        <div className="px-3 py-2.5 text-[12px] text-[#6B756F]">
+                          일치하는 법정동이 없습니다.
+                        </div>
+                      );
+                    }
+                    const trimmed = districtQuery.trim();
+                    const tokens = Array.from(
+                      new Set(
+                        (results[0].fullAddress.toLowerCase().includes(trimmed.toLowerCase())
+                          ? [trimmed]
+                          : trimmed.split(/\s+/).filter(Boolean)
+                        ).sort((a, b) => b.length - a.length),
+                      ),
+                    );
+                    const escaped = tokens.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+                    const regex = escaped.length > 0 ? new RegExp(`(${escaped.join('|')})`, 'gi') : null;
+
+                    return results.map((entry) => {
+                      const coords = resolveFallbackCoordsForEntry(entry);
+                      return (
+                        <button
+                          key={entry.code || entry.fullAddress}
+                          type="button"
+                          onClick={() => {
+                            setEditDistrict(entry.fullAddress);
+                            setEditGu(entry.sigungu);
+                            setEditDong(entry.dong);
+                            setEditLat(coords.lat);
+                            setEditLon(coords.lon);
+                            setDistrictQuery('');
+                          }}
+                          className="w-full px-3 py-2 text-left text-[12.5px] text-[#141A17] hover:bg-[#F4F8F6] cursor-pointer flex items-center justify-between"
+                        >
+                          <span className="truncate pr-2">
+                            {regex
+                              ? entry.fullAddress.split(regex).map((part, idx) =>
+                                  tokens.some((t) => part.toLowerCase() === t.toLowerCase()) ? (
+                                    <span key={idx} className="font-bold text-[#2D6A4F]">
+                                      {part}
+                                    </span>
+                                  ) : (
+                                    <React.Fragment key={idx}>{part}</React.Fragment>
+                                  ),
+                                )
+                              : entry.fullAddress}
+                          </span>
+                          <span className="text-[11px] font-semibold text-[#2D6A4F] shrink-0">선택</span>
+                        </button>
+                      );
+                    });
+                  })()}
+                </div>
+              )}
+              <div className="px-3 py-2 rounded-xl bg-[#EAF7F1] border border-[#CFEADF] text-[12.5px] font-bold text-[#0A6E4E] truncate">
+                선택된 동네: {editDistrict}
+              </div>
             </div>
 
             <div>
@@ -540,15 +640,23 @@ export const MyPageScreen: React.FC<MyPageScreenProps> = ({
                     key={item.id}
                     className="rounded-2xl border border-[#E5EBE7] p-3 flex items-center gap-3"
                   >
-                    <img
-                      src={item.image_url}
-                      alt={item.title}
-                      referrerPolicy="no-referrer"
-                      className="w-14 h-14 rounded-xl object-cover shrink-0 bg-[#EEF2EF]"
-                    />
+                    <div className="w-14 h-14 rounded-xl overflow-hidden shrink-0 bg-[#EEF2EF]">
+                      <ListingThumbnail
+                        imageUrl={item.image_url}
+                        title={item.title}
+                        category={item.category}
+                        variant="small"
+                      />
+                    </div>
                     <div className="flex-1 min-w-0">
-                      <div className="text-[11px] font-extrabold text-[#0A6E4E] tabular-nums">
-                        {item.price_krw === 0 ? '무료나눔 0원' : `${item.price_krw.toLocaleString()}원`}
+                      <div className="text-[11px] font-extrabold tabular-nums">
+                        {item.category === '구함' ? (
+                          <span className="text-indigo-700">구함 · 요청중</span>
+                        ) : (
+                          <span className="text-[#0A6E4E]">
+                            {item.price_krw === 0 ? '무료나눔 0원' : `${item.price_krw.toLocaleString()}원`}
+                          </span>
+                        )}
                       </div>
                       <div className="text-[13.5px] font-bold text-[#141A17] truncate">
                         {item.title}

@@ -20,6 +20,134 @@ import { formatRelativeTime } from '../data/seedData';
 import { VISUAL_ASSETS } from '../data/mockVisuals';
 import { PullToRefreshBanner, usePullToRefresh } from './PullToRefresh';
 
+interface ListingThumbnailProps {
+  imageUrl?: string;
+  title: string;
+  category: ListingCategory;
+  variant?: 'mini' | 'small' | 'card' | 'home' | 'hero';
+  className?: string;
+}
+
+export const ListingThumbnail: React.FC<ListingThumbnailProps> = ({
+  imageUrl,
+  title,
+  category,
+  variant = 'card',
+  className = '',
+}) => {
+  const hasImage = Boolean(imageUrl && imageUrl.trim().length > 0);
+
+  if (hasImage) {
+    return (
+      <img
+        src={imageUrl}
+        alt={title}
+        referrerPolicy="no-referrer"
+        draggable={variant === 'mini' ? false : undefined}
+        className={`w-full h-full object-cover ${className}`}
+      />
+    );
+  }
+
+  const isWanted = category === '구함';
+
+  if (variant === 'mini') {
+    return (
+      <div
+        aria-label={isWanted ? '구함 요청' : '사진 없음'}
+        className={`w-full h-full flex flex-col items-center justify-center ${
+          isWanted
+            ? 'bg-gradient-to-br from-indigo-50 via-[#F1F5FF] to-[#EAF7F1] text-indigo-700'
+            : 'bg-[#EAF7F1] text-[#0A6E4E]'
+        } ${className}`}
+      >
+        <span className="text-[17px] leading-none">{isWanted ? '🙋‍♂️' : '🌱'}</span>
+      </div>
+    );
+  }
+
+  if (variant === 'small') {
+    return (
+      <div
+        className={`w-full h-full flex flex-col items-center justify-center gap-0.5 px-1 ${
+          isWanted
+            ? 'bg-gradient-to-br from-indigo-50 via-[#F1F5FF] to-[#EAF7F1] text-indigo-700 border border-indigo-100'
+            : 'bg-[#EAF7F1] text-[#0A6E4E]'
+        } ${className}`}
+      >
+        <span className="text-[16px] leading-none">{isWanted ? '🙋‍♂️' : '🌱'}</span>
+        <span className="text-[9.5px] font-extrabold leading-none">
+          {isWanted ? '구함 요청' : '사진 없음'}
+        </span>
+      </div>
+    );
+  }
+
+  if (variant === 'hero') {
+    return (
+      <div
+        className={`w-full h-full flex flex-col items-center justify-center gap-2.5 px-6 text-center ${
+          isWanted
+            ? 'bg-gradient-to-br from-indigo-50 via-[#F3F6FF] to-[#EAF7F1]'
+            : 'bg-gradient-to-br from-[#EAF7F1] to-[#F4F8F6]'
+        } ${className}`}
+      >
+        <div
+          className={`w-16 h-16 rounded-2xl flex items-center justify-center shadow-xs ${
+            isWanted
+              ? 'bg-white/90 border border-indigo-100 text-[30px]'
+              : 'bg-white/90 border border-[#CFEADF] text-[#0A6E4E]'
+          }`}
+        >
+          {isWanted ? '🙋‍♂️' : <Camera className="w-7 h-7" />}
+        </div>
+        <div className="space-y-0.5">
+          <div
+            className={`text-[15px] font-extrabold ${
+              isWanted ? 'text-indigo-700' : 'text-[#0A6E4E]'
+            }`}
+          >
+            {isWanted ? '🙋‍♂️ 구함 요청' : '등록된 사진이 없어요'}
+          </div>
+          <div className="text-[12px] font-medium text-[#5C6660]">
+            {isWanted
+              ? '이웃이 찾고 있는 물건이에요 · 참고 사진 미첨부'
+              : '물건 설명과 희망 거래 장소를 확인해 보세요'}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // 'card' (92x92) and 'home' (h-[110px])
+  return (
+    <div
+      className={`w-full h-full flex flex-col items-center justify-center gap-1 px-2 text-center ${
+        isWanted
+          ? 'bg-gradient-to-br from-indigo-50 via-[#F3F6FF] to-[#EAF7F1] text-indigo-700'
+          : 'bg-[#EAF7F1] text-[#0A6E4E]'
+      } ${className}`}
+    >
+      <div
+        className={`${
+          variant === 'home' ? 'w-10 h-10 text-[20px]' : 'w-9 h-9 text-[18px]'
+        } rounded-xl bg-white/90 border ${
+          isWanted ? 'border-indigo-100' : 'border-[#CFEADF]'
+        } flex items-center justify-center shadow-2xs`}
+      >
+        {isWanted ? '🙋‍♂️' : <Camera className="w-4 h-4 text-[#0A6E4E]" />}
+      </div>
+      <span
+        className={`${
+          variant === 'home' ? 'text-[11.5px]' : 'text-[10.5px]'
+        } font-extrabold leading-tight`}
+      >
+        {isWanted ? '🙋‍♂️ 구함 요청' : '사진 없음'}
+      </span>
+    </div>
+  );
+};
+
 interface TownMarketScreenProps {
   profile: UserProfile;
   listings: Listing[];
@@ -27,10 +155,11 @@ interface TownMarketScreenProps {
   unreadChatCount: number;
   onSelectListing: (listing: Listing) => void;
   onNavigate: (screen: ScreenId) => void;
+  onStartWantedFromSearch?: (searchQuery: string) => void;
   onRefresh: () => Promise<void>;
 }
 
-type MarketFilter = '전체' | '무료나눔 0원' | '알뜰판매' | '나눔요청' | '분리배출';
+type MarketFilter = '전체' | '무료나눔' | '알뜰판매' | '구함';
 
 export const TownMarketScreen: React.FC<TownMarketScreenProps> = ({
   profile,
@@ -39,6 +168,7 @@ export const TownMarketScreen: React.FC<TownMarketScreenProps> = ({
   unreadChatCount,
   onSelectListing,
   onNavigate,
+  onStartWantedFromSearch,
   onRefresh,
 }) => {
   const [filter, setFilter] = useState<MarketFilter>('전체');
@@ -50,23 +180,25 @@ export const TownMarketScreen: React.FC<TownMarketScreenProps> = ({
     onRefresh,
   });
 
+  const normalizedSearch = searchTerm.trim().toLowerCase();
   const filtered = listings.filter((item) => {
     const matchesSearch =
-      !searchTerm.trim() ||
-      item.title.toLowerCase().includes(searchTerm.trim().toLowerCase()) ||
-      item.campus_zone.toLowerCase().includes(searchTerm.trim().toLowerCase()) ||
-      item.urgency_badge.toLowerCase().includes(searchTerm.trim().toLowerCase());
+      !normalizedSearch ||
+      item.title.toLowerCase().includes(normalizedSearch) ||
+      item.campus_zone.toLowerCase().includes(normalizedSearch) ||
+      item.urgency_badge.toLowerCase().includes(normalizedSearch) ||
+      item.seller_name.toLowerCase().includes(normalizedSearch) ||
+      (item.reward_condition || '').toLowerCase().includes(normalizedSearch);
 
     if (!matchesSearch) return false;
     if (filter === '전체') return true;
-    if (filter === '무료나눔 0원') return item.price_krw === 0 && item.category !== '나눔요청';
+    if (filter === '무료나눔') return item.category === '무료나눔';
     if (filter === '알뜰판매') return item.category === '알뜰판매';
-    if (filter === '나눔요청') return item.category === '나눔요청';
-    if (filter === '분리배출') return item.urgency_badge.includes('AI') || item.urgency_badge.includes('수거');
+    if (filter === '구함') return item.category === '구함';
     return true;
   });
 
-  const filterOptions: MarketFilter[] = ['전체', '무료나눔 0원', '알뜰판매', '나눔요청', '분리배출'];
+  const filterOptions: MarketFilter[] = ['전체', '무료나눔', '알뜰판매', '구함'];
 
   return (
     <div className="flex-1 flex flex-col bg-[#F7F9F8] overflow-hidden relative">
@@ -178,15 +310,46 @@ export const TownMarketScreen: React.FC<TownMarketScreenProps> = ({
         </div>
 
         {filtered.length === 0 ? (
-          <div className="py-16 text-center text-[#6B756F] text-[13.5px]">
-            조건에 맞는 동네 나눔 글이 없어요.
-            <br />
-            첫 번째 나눔 글을 직접 등록해보세요!
-          </div>
+          searchTerm.trim().length > 0 ? (
+            <div className="py-10 px-5 rounded-3xl bg-white border border-[#E5EBE7] text-center space-y-3 shadow-xs">
+              <div className="w-12 h-12 mx-auto rounded-2xl bg-indigo-50 text-indigo-600 flex items-center justify-center">
+                <Search className="w-6 h-6" />
+              </div>
+              <div className="space-y-1.5">
+                <h3 className="text-[16px] font-extrabold text-[#141A17]">
+                  현재 나눔 및 판매 중인 상품이 없어요
+                </h3>
+                <p className="text-[12.5px] text-[#5C6660] leading-relaxed">
+                  검색 오류가 아니니 걱정하지 마세요! 아직 우리 동네에 이 물건을 올린 이웃이 없을 뿐이에요. 먼저 구함글을 올려 이웃에게 요청해 볼까요?
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const keyword = searchTerm.trim();
+                  if (onStartWantedFromSearch) {
+                    onStartWantedFromSearch(keyword);
+                  } else {
+                    onNavigate('write_listing');
+                  }
+                }}
+                className="w-full h-11 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-[13.5px] transition-colors cursor-pointer"
+              >
+                🙋‍♂️ &apos;{searchTerm.trim()}&apos; 구함글 바로 올리기
+              </button>
+            </div>
+          ) : (
+            <div className="py-16 text-center text-[#6B756F] text-[13.5px]">
+              조건에 맞는 동네 나눔 글이 없어요.
+              <br />
+              첫 번째 나눔이나 구함 글을 직접 등록해 보세요!
+            </div>
+          )
         ) : (
           filtered.map((item) => {
             const isCompleted =
               Boolean(item.isCompleted) || completedListingIds.includes(item.id);
+            const isWanted = item.category === '구함';
             return (
               <button
                 key={item.id}
@@ -195,11 +358,11 @@ export const TownMarketScreen: React.FC<TownMarketScreenProps> = ({
                 className="w-full rounded-2xl bg-white border border-[#E5EBE7] p-3 flex items-center gap-3.5 text-left hover:border-[#0A6E4E]/50 transition-colors cursor-pointer shadow-[0_1px_2px_rgba(0,0,0,0.02)]"
               >
                 <div className="w-[92px] h-[92px] rounded-xl bg-[#EEF2EF] overflow-hidden shrink-0">
-                  <img
-                    src={item.image_url}
-                    alt={item.title}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
+                  <ListingThumbnail
+                    imageUrl={item.image_url}
+                    title={item.title}
+                    category={item.category}
+                    variant="card"
                   />
                 </div>
                 <div className="flex-1 min-w-0 flex flex-col justify-between h-[88px]">
@@ -207,18 +370,28 @@ export const TownMarketScreen: React.FC<TownMarketScreenProps> = ({
                     <div className="flex items-center gap-1.5 flex-wrap mb-1">
                       {isCompleted && (
                         <span className="px-2 py-0.5 rounded-full bg-red-50 text-red-600 border border-red-200 text-[10.5px] font-bold whitespace-nowrap">
-                          {item.category === '알뜰판매' ? '판매 완료' : '나눔 완료'}
+                          {item.category === '알뜰판매'
+                            ? '판매 완료'
+                            : isWanted
+                              ? '구함 완료'
+                              : '나눔 완료'}
                         </span>
                       )}
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold tabular-nums ${
-                          item.price_krw === 0
-                            ? 'bg-[#EAF7F1] text-[#0A6E4E]'
-                            : 'bg-[#F0F4F2] text-[#141A17]'
-                        }`}
-                      >
-                        {item.price_krw === 0 ? '무료나눔 0원' : `${item.price_krw.toLocaleString()}원`}
-                      </span>
+                      {isWanted ? (
+                        <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10.5px] font-bold whitespace-nowrap">
+                          구함 · 요청중
+                        </span>
+                      ) : (
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold tabular-nums ${
+                            item.price_krw === 0
+                              ? 'bg-[#EAF7F1] text-[#0A6E4E]'
+                              : 'bg-[#F0F4F2] text-[#141A17]'
+                          }`}
+                        >
+                          {item.price_krw === 0 ? '무료나눔 0원' : `${item.price_krw.toLocaleString()}원`}
+                        </span>
+                      )}
                       <span className="px-2 py-0.5 rounded-full bg-[#FDF4E3] text-[#A6681B] text-[10.5px] font-bold truncate max-w-[140px]">
                         {item.urgency_badge}
                       </span>
@@ -327,11 +500,11 @@ export const ItemDetailScreen: React.FC<ItemDetailScreenProps> = ({
       {/* Body */}
       <div className="flex-1 overflow-y-auto no-scrollbar pb-6">
         <div className="relative h-[260px] bg-[#EEF2EF]">
-          <img
-            src={listing.image_url}
-            alt={listing.title}
-            referrerPolicy="no-referrer"
-            className="w-full h-full object-cover"
+          <ListingThumbnail
+            imageUrl={listing.image_url}
+            title={listing.title}
+            category={listing.category}
+            variant="hero"
           />
           <div className="absolute top-3 left-3 inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-[#FDF4E3]/95 text-[#A6681B] text-[12px] font-bold shadow-sm">
             <Clock className="w-3.5 h-3.5" />
@@ -343,15 +516,25 @@ export const ItemDetailScreen: React.FC<ItemDetailScreenProps> = ({
           {/* Badges & Title */}
           <div>
             <div className="flex items-center gap-2 mb-2 flex-wrap">
-              <span className="px-2.5 py-1 rounded-full bg-[#EAF7F1] text-[#0A6E4E] text-[12px] font-extrabold tabular-nums">
-                {listing.price_krw === 0 ? '무료나눔 0원' : `${listing.price_krw.toLocaleString()}원`}
-              </span>
+              {listing.category === '구함' ? (
+                <span className="px-2.5 py-1 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[12px] font-extrabold">
+                  구함 · 요청중
+                </span>
+              ) : (
+                <span className="px-2.5 py-1 rounded-full bg-[#EAF7F1] text-[#0A6E4E] text-[12px] font-extrabold tabular-nums">
+                  {listing.price_krw === 0 ? '무료나눔 0원' : `${listing.price_krw.toLocaleString()}원`}
+                </span>
+              )}
               <span className="px-2.5 py-1 rounded-full bg-[#F2F5F3] text-[#5C6660] text-[12px] font-semibold">
                 {listing.category}
               </span>
               {isCompleted && (
-                <span className="px-2.5 py-1 rounded-full bg-[#EEF1EF] text-[#6B756F] text-[12px] font-bold">
-                  {listing.category === '알뜰판매' ? '판매 완료' : '나눔 완료'}
+                <span className="px-2.5 py-1 rounded-full bg-red-50 text-red-600 border border-red-200 text-[12px] font-bold">
+                  {listing.category === '알뜰판매'
+                    ? '판매 완료'
+                    : listing.category === '구함'
+                      ? '구함 완료'
+                      : '나눔 완료'}
                 </span>
               )}
             </div>
@@ -361,11 +544,25 @@ export const ItemDetailScreen: React.FC<ItemDetailScreenProps> = ({
             </p>
           </div>
 
+          {listing.category === '구함' && (
+            <div className="rounded-2xl bg-indigo-50/70 border border-indigo-200 px-4 py-3 space-y-1.5">
+              <div className="text-[12.5px] font-extrabold text-indigo-700">
+                🙋‍♂️ 이웃의 구함 요청 조건
+              </div>
+              <div className="text-[13px] text-[#141A17] font-semibold">
+                희망 조건: {listing.reward_condition || '무료나눔 희망'} · 필요 시기:{' '}
+                {listing.needed_by || '협의 가능'}
+              </div>
+            </div>
+          )}
+
           {/* Circular Value Card */}
           <div className="rounded-2xl bg-[#EAF7F1] border border-[#CFEADF] px-4 py-3.5 flex items-center justify-between">
             <div>
               <div className="text-[12.5px] font-bold text-[#0A6E4E] mb-0.5">
-                이 물건을 나누면 지키는 순환 가치
+                {listing.category === '구함'
+                  ? '이웃의 요청에 응답해 자원 순환에 동참해요'
+                  : '이 물건을 나누면 지키는 순환 가치'}
               </div>
               <div className="text-[13.5px] font-extrabold text-[#141A17] tabular-nums">
                 폐기물 3.2kg 절감 · 탄소 4.8kg CO₂ 저감
@@ -387,7 +584,9 @@ export const ItemDetailScreen: React.FC<ItemDetailScreenProps> = ({
                 <div className="text-[14.5px] font-extrabold text-[#141A17]">
                   {listing.seller_name}
                 </div>
-                <div className="text-[12px] text-[#5C6660]">용현동 인증 이웃</div>
+                <div className="text-[12px] text-[#5C6660]">
+                  {isMyPost ? `${profile.dong} 인증 이웃` : '동네 인증 이웃'}
+                </div>
               </div>
             </div>
             <div className="text-right">
@@ -424,7 +623,9 @@ export const ItemDetailScreen: React.FC<ItemDetailScreenProps> = ({
           >
             {listing.category === '알뜰판매'
               ? '✓ 판매 완료된 게시글입니다'
-              : '✓ 나눔 완료된 게시글입니다'}
+              : listing.category === '구함'
+                ? '✓ 구함 완료된 게시글입니다'
+                : '✓ 나눔 완료된 게시글입니다'}
           </button>
         </div>
       ) : isMyPost ? (
@@ -449,6 +650,16 @@ export const ItemDetailScreen: React.FC<ItemDetailScreenProps> = ({
           >
             <Pencil className="w-4 h-4" />
             <span>게시글 수정하기</span>
+          </button>
+        </div>
+      ) : listing.category === '구함' ? (
+        <div className="border-t border-[#E5EBE7] bg-white px-4 py-3 shrink-0">
+          <button
+            type="button"
+            onClick={() => onOpenChat(listing, false)}
+            className="w-full h-12 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-extrabold text-[14px] cursor-pointer transition-colors"
+          >
+            🤝 내가 가진 물건 나눠주기 (1:1 채팅)
           </button>
         </div>
       ) : (
@@ -477,6 +688,7 @@ interface WriteListingScreenProps {
   profile: UserProfile;
   prefillTitle?: string;
   prefillImageUrl?: string;
+  prefillCategory?: ListingCategory;
   editingListing?: Listing | null;
   onBack: () => void;
   onSubmitListing: (payload: {
@@ -486,6 +698,8 @@ interface WriteListingScreenProps {
     campus_zone: string;
     urgency_badge: string;
     image_url: string;
+    reward_condition?: string;
+    needed_by?: string;
   }) => Promise<void>;
   onUpdateListing?: (
     id: string,
@@ -496,6 +710,8 @@ interface WriteListingScreenProps {
       campus_zone: string;
       urgency_badge: string;
       image_url: string;
+      reward_condition?: string;
+      needed_by?: string;
     },
   ) => Promise<void>;
 }
@@ -507,20 +723,32 @@ const URGENCY_OPTIONS = [
   'AI 판독 완료',
 ];
 
+const REWARD_CONDITION_OPTIONS = ['무료나눔 희망', '소액 구매 가능'];
+const NEEDED_BY_OPTIONS = ['오늘 바로 필요', '이번 주 내로', '이번 주말까지', '시간 상관없음'];
+
 export const WriteListingScreen: React.FC<WriteListingScreenProps> = ({
   profile,
   prefillTitle = '',
   prefillImageUrl = '',
+  prefillCategory,
   editingListing = null,
   onBack,
   onSubmitListing,
   onUpdateListing,
 }) => {
   const isEditMode = Boolean(editingListing);
-  const [category, setCategory] = useState<ListingCategory>(editingListing?.category ?? '무료나눔');
+  const [category, setCategory] = useState<ListingCategory>(
+    editingListing?.category ?? prefillCategory ?? '무료나눔',
+  );
   const [title, setTitle] = useState(editingListing?.title ?? prefillTitle);
   const [priceStr, setPriceStr] = useState(
     editingListing ? String(editingListing.price_krw) : '0',
+  );
+  const [rewardCondition, setRewardCondition] = useState(
+    editingListing?.reward_condition ?? '무료나눔 희망',
+  );
+  const [neededBy, setNeededBy] = useState(
+    editingListing?.needed_by ?? '이번 주 내로',
   );
   const [campusZone, setCampusZone] = useState(
     editingListing?.campus_zone ?? `${profile.dong} 힐스테이트 301동 앞 분리수거장`,
@@ -529,7 +757,7 @@ export const WriteListingScreen: React.FC<WriteListingScreenProps> = ({
     editingListing?.urgency_badge ?? URGENCY_OPTIONS[0],
   );
   const [imageUrl, setImageUrl] = useState(
-    editingListing?.image_url ?? (prefillImageUrl || VISUAL_ASSETS.tumbler),
+    editingListing ? (editingListing.image_url || '') : (prefillImageUrl || ''),
   );
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
@@ -545,7 +773,7 @@ export const WriteListingScreen: React.FC<WriteListingScreenProps> = ({
       setPriceStr('0');
     } else if (cat === '알뜰판매' && priceStr === '0') {
       setPriceStr('3000');
-    } else if (cat === '나눔요청') {
+    } else if (cat === '구함') {
       setPriceStr('0');
     }
   };
@@ -560,6 +788,7 @@ export const WriteListingScreen: React.FC<WriteListingScreenProps> = ({
       }
     };
     reader.readAsDataURL(file);
+    e.target.value = '';
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -568,20 +797,33 @@ export const WriteListingScreen: React.FC<WriteListingScreenProps> = ({
       setErrorMsg('물건 이름을 입력해 주세요.');
       return;
     }
+    if (category === '구함' && !rewardCondition.trim()) {
+      setErrorMsg('희망 사례나 조건을 입력해 주세요.');
+      return;
+    }
     if (!campusZone.trim()) {
       setErrorMsg('희망 거래 구역을 입력해 주세요.');
       return;
     }
     setErrorMsg('');
     setSubmitting(true);
-    const parsedPrice = category === '무료나눔' ? 0 : Math.max(0, parseInt(priceStr || '0', 10) || 0);
+    const parsedPrice =
+      category === '무료나눔' || category === '구함'
+        ? 0
+        : Math.max(0, parseInt(priceStr || '0', 10) || 0);
+    const cleanCondition = rewardCondition.trim() || '무료나눔 희망';
+    const cleanNeededBy = neededBy.trim() || '이번 주 내로';
     const payload = {
       title: title.trim(),
       price_krw: parsedPrice,
       category,
       campus_zone: campusZone.trim(),
-      urgency_badge: urgencyBadge,
+      urgency_badge:
+        category === '구함' ? `${cleanCondition} · ${cleanNeededBy}` : urgencyBadge,
       image_url: imageUrl,
+      ...(category === '구함'
+        ? { reward_condition: cleanCondition, needed_by: cleanNeededBy }
+        : {}),
     };
     if (editingListing && onUpdateListing) {
       await onUpdateListing(editingListing.id, payload);
@@ -603,7 +845,11 @@ export const WriteListingScreen: React.FC<WriteListingScreenProps> = ({
           <ArrowLeft className="w-5 h-5" />
         </button>
         <span className="text-[16px] font-bold text-[#141A17]">
-          {isEditMode ? '내 나눔·판매 글 수정' : 'AI로 10초 나눔·판매 글쓰기'}
+          {isEditMode
+            ? '내 게시글 수정'
+            : category === '구함'
+              ? '이웃에게 물건 구함 요청하기'
+              : 'AI로 10초 나눔·판매 글쓰기'}
         </span>
         <span className="w-9" />
       </header>
@@ -625,31 +871,45 @@ export const WriteListingScreen: React.FC<WriteListingScreenProps> = ({
               className="w-[88px] h-[88px] rounded-2xl border-2 border-dashed border-[#B7D5C6] bg-[#F8FBF9] flex flex-col items-center justify-center gap-1 text-[#0A6E4E] cursor-pointer hover:bg-[#EAF7F1] transition-colors shrink-0"
             >
               <Camera className="w-6 h-6" />
-              <span className="text-[11.5px] font-bold">사진 추가</span>
+              <span className="text-[11.5px] font-bold">
+                {category === '구함' ? '참고 사진' : '사진 등록'}
+              </span>
             </button>
 
-            <div className="w-[88px] h-[88px] rounded-2xl overflow-hidden border border-[#E5EBE7] bg-[#EEF2EF] shrink-0">
-              <img
-                src={imageUrl}
-                alt="상품 미리보기"
-                referrerPolicy="no-referrer"
-                className="w-full h-full object-cover"
-              />
-            </div>
+            {imageUrl && (
+              <div className="relative w-[88px] h-[88px] rounded-2xl overflow-hidden border border-[#E5EBE7] bg-[#EEF2EF] shrink-0">
+                <img
+                  src={imageUrl}
+                  alt="상품 미리보기"
+                  referrerPolicy="no-referrer"
+                  className="w-full h-full object-cover"
+                />
+                <button
+                  type="button"
+                  onClick={() => setImageUrl('')}
+                  aria-label="첨부 사진 삭제"
+                  className="absolute top-1.5 right-1.5 w-6 h-6 rounded-full bg-black/65 hover:bg-black/80 text-white flex items-center justify-center cursor-pointer transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Category */}
           <div>
             <label className="block text-[12.5px] font-bold text-[#141A17] mb-2">거래 유형</label>
             <div className="flex items-center gap-2">
-              {(['무료나눔', '알뜰판매', '나눔요청'] as ListingCategory[]).map((cat) => (
+              {(['무료나눔', '알뜰판매', '구함'] as ListingCategory[]).map((cat) => (
                 <button
                   key={cat}
                   type="button"
                   onClick={() => handleCategoryChange(cat)}
                   className={`px-4 py-2 rounded-full text-[13px] font-bold border transition-colors cursor-pointer ${
                     category === cat
-                      ? 'bg-[#064E38] text-white border-[#064E38]'
+                      ? cat === '구함'
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-[#064E38] text-white border-[#064E38]'
                       : 'bg-white text-[#5C6660] border-[#DCE3DF]'
                   }`}
                 >
@@ -661,35 +921,125 @@ export const WriteListingScreen: React.FC<WriteListingScreenProps> = ({
 
           {/* Title */}
           <div>
-            <label className="block text-[12.5px] font-bold text-[#141A17] mb-1.5">물건 이름</label>
+            <label className="block text-[12.5px] font-bold text-[#141A17] mb-1.5">
+              {category === '구함' ? '구하는 물건 이름' : '물건 이름'}
+            </label>
             <input
               type="text"
               value={title}
               onChange={(e) => setTitle(e.target.value)}
-              placeholder="예: 깨끗한 스텐 텀블러"
+              placeholder={
+                category === '구함'
+                  ? '예: [구함] 접이식 좌식 테이블 구해요'
+                  : '예: 깨끗한 스텐 텀블러'
+              }
               className="w-full h-11 px-3.5 rounded-xl bg-[#F5F7F6] border border-[#DCE3DF] text-[14px] focus:outline-none focus:border-[#0A6E4E] focus:bg-white"
             />
           </div>
 
-          {/* Price */}
-          <div>
-            <label className="block text-[12.5px] font-bold text-[#141A17] mb-1.5">
-              나눔·판매 금액 (원)
-            </label>
-            <input
-              type="number"
-              min={0}
-              step={100}
-              disabled={category === '무료나눔'}
-              value={category === '무료나눔' ? '0' : priceStr}
-              onChange={(e) => setPriceStr(e.target.value)}
-              className={`w-full h-11 px-3.5 rounded-xl border text-[14px] tabular-nums focus:outline-none ${
-                category === '무료나눔'
-                  ? 'bg-[#EEF2EF] border-[#DCE3DF] text-[#6B756F]'
-                  : 'bg-[#F5F7F6] border-[#DCE3DF] text-[#141A17] focus:border-[#0A6E4E] focus:bg-white'
-              }`}
-            />
-          </div>
+          {category === '구함' ? (
+            <>
+              {/* Reward / Condition */}
+              <div>
+                <label className="block text-[12.5px] font-bold text-[#141A17] mb-1.5">
+                  희망 사례 · 조건
+                </label>
+                <div className="flex items-center gap-2 mb-2">
+                  {REWARD_CONDITION_OPTIONS.map((opt) => (
+                    <button
+                      key={opt}
+                      type="button"
+                      onClick={() => setRewardCondition(opt)}
+                      className={`px-3 py-1.5 rounded-full text-[12px] font-bold border cursor-pointer transition-colors ${
+                        rewardCondition === opt
+                          ? 'bg-indigo-50 text-indigo-700 border-indigo-300'
+                          : 'bg-white text-[#5C6660] border-[#DCE3DF]'
+                      }`}
+                    >
+                      {opt}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="text"
+                  value={rewardCondition}
+                  onChange={(e) => setRewardCondition(e.target.value)}
+                  placeholder="예: 무료나눔 희망 또는 소액 구매 가능 (3,000원 이내)"
+                  className="w-full h-11 px-3.5 rounded-xl bg-[#F5F7F6] border border-[#DCE3DF] text-[13.5px] focus:outline-none focus:border-indigo-500 focus:bg-white"
+                />
+              </div>
+
+              {/* Needed By */}
+              <div>
+                <label className="block text-[12.5px] font-bold text-[#141A17] mb-1.5">
+                  필요 시기
+                </label>
+                <div className="flex items-center gap-1.5 flex-wrap mb-2">
+                  {NEEDED_BY_OPTIONS.map((opt) => (
+                    <button
+                      key={opt}
+                      type="button"
+                      onClick={() => setNeededBy(opt)}
+                      className={`px-3 py-1.5 rounded-full text-[12px] font-bold border cursor-pointer transition-colors ${
+                        neededBy === opt
+                          ? 'bg-indigo-50 text-indigo-700 border-indigo-300'
+                          : 'bg-white text-[#5C6660] border-[#DCE3DF]'
+                      }`}
+                    >
+                      {opt}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="text"
+                  value={neededBy}
+                  onChange={(e) => setNeededBy(e.target.value)}
+                  placeholder="예: 이번 주 내로, 오늘 저녁 가능"
+                  className="w-full h-11 px-3.5 rounded-xl bg-[#F5F7F6] border border-[#DCE3DF] text-[13.5px] focus:outline-none focus:border-indigo-500 focus:bg-white"
+                />
+              </div>
+            </>
+          ) : (
+            <>
+              {/* Price */}
+              <div>
+                <label className="block text-[12.5px] font-bold text-[#141A17] mb-1.5">
+                  나눔·판매 금액 (원)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  step={100}
+                  disabled={category === '무료나눔'}
+                  value={category === '무료나눔' ? '0' : priceStr}
+                  onChange={(e) => setPriceStr(e.target.value)}
+                  className={`w-full h-11 px-3.5 rounded-xl border text-[14px] tabular-nums focus:outline-none ${
+                    category === '무료나눔'
+                      ? 'bg-[#EEF2EF] border-[#DCE3DF] text-[#6B756F]'
+                      : 'bg-[#F5F7F6] border-[#DCE3DF] text-[#141A17] focus:border-[#0A6E4E] focus:bg-white'
+                  }`}
+                />
+              </div>
+
+              {/* Urgency Badge */}
+              <div>
+                <label className="block text-[12.5px] font-bold text-[#141A17] mb-1.5">
+                  상태 · 급처 배지
+                </label>
+                <select
+                  value={urgencyBadge}
+                  onChange={(e) => setUrgencyBadge(e.target.value)}
+                  className="w-full h-11 px-3.5 rounded-xl bg-[#F5F7F6] border border-[#DCE3DF] text-[14px] text-[#141A17] focus:outline-none focus:border-[#0A6E4E]"
+                >
+                  {urgencyChoices.map((opt) => (
+                    <option key={opt} value={opt}>
+                      {opt}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </>
+          )}
 
           {/* Campus Zone */}
           <div>
@@ -703,24 +1053,6 @@ export const WriteListingScreen: React.FC<WriteListingScreenProps> = ({
               placeholder="용현동 힐스테이트 301동 앞 분리수거장"
               className="w-full h-11 px-3.5 rounded-xl bg-[#F5F7F6] border border-[#DCE3DF] text-[14px] focus:outline-none focus:border-[#0A6E4E] focus:bg-white"
             />
-          </div>
-
-          {/* Urgency Badge */}
-          <div>
-            <label className="block text-[12.5px] font-bold text-[#141A17] mb-1.5">
-              상태 · 급처 배지
-            </label>
-            <select
-              value={urgencyBadge}
-              onChange={(e) => setUrgencyBadge(e.target.value)}
-              className="w-full h-11 px-3.5 rounded-xl bg-[#F5F7F6] border border-[#DCE3DF] text-[14px] text-[#141A17] focus:outline-none focus:border-[#0A6E4E]"
-            >
-              {urgencyChoices.map((opt) => (
-                <option key={opt} value={opt}>
-                  {opt}
-                </option>
-              ))}
-            </select>
           </div>
 
           {errorMsg && <p className="text-[12.5px] text-[#C83E3B] font-semibold">{errorMsg}</p>}
@@ -866,11 +1198,11 @@ export const FavoritesScreen: React.FC<FavoritesScreenProps> = ({
                 onClick={() => onSelectListing(item)}
                 className="w-[84px] h-[84px] rounded-xl bg-[#EEF2EF] overflow-hidden shrink-0 cursor-pointer"
               >
-                <img
-                  src={item.image_url}
-                  alt={item.title}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
+                <ListingThumbnail
+                  imageUrl={item.image_url}
+                  title={item.title}
+                  category={item.category}
+                  variant="card"
                 />
               </button>
 

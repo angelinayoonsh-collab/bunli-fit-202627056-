@@ -29,6 +29,7 @@ import {
   ScreenId,
   UserProfile,
 } from '../types';
+import { ListingThumbnail } from './MarketScreens';
 
 interface ChatListScreenProps {
   threads: ChatThread[];
@@ -240,13 +241,14 @@ const SwipeableChatRow: React.FC<SwipeableChatRowProps> = ({
           </span>
         )}
 
-        <img
-          src={thread.listingImageUrl}
-          alt={thread.listingTitle}
-          referrerPolicy="no-referrer"
-          draggable={false}
-          className="w-12 h-12 rounded-xl object-cover border border-[#E5EBE7] shrink-0"
-        />
+        <div className="w-12 h-12 rounded-xl overflow-hidden border border-[#E5EBE7] shrink-0">
+          <ListingThumbnail
+            imageUrl={thread.listingImageUrl}
+            title={thread.listingTitle}
+            category={thread.listingCategory ?? (thread.listingPriceKrw > 0 ? '알뜰판매' : '무료나눔')}
+            variant="mini"
+          />
+        </div>
 
         {/* Right-edge delete reveal handle for easy 1-click access on PC & mobile */}
         <button
@@ -692,20 +694,30 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
           className="flex-1 min-w-0 flex items-center justify-between gap-2 rounded-xl -mx-2 px-2 py-1 text-left cursor-pointer hover:bg-gray-50 active:bg-gray-100 transition"
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <img
-              src={thread.listingImageUrl}
-              alt={thread.listingTitle}
-              referrerPolicy="no-referrer"
-              className="w-11 h-11 rounded-xl object-cover border border-[#E5EBE7] shrink-0"
-            />
+            <div className="w-11 h-11 rounded-xl overflow-hidden border border-[#E5EBE7] shrink-0">
+              <ListingThumbnail
+                imageUrl={thread.listingImageUrl}
+                title={thread.listingTitle}
+                category={
+                  listing?.category ??
+                  thread.listingCategory ??
+                  (thread.listingPriceKrw > 0 ? '알뜰판매' : '무료나눔')
+                }
+                variant="mini"
+              />
+            </div>
             <div className="min-w-0">
               <div className="text-[13.5px] font-extrabold text-[#141A17] truncate">
                 {thread.listingTitle}
               </div>
               <div className="text-[12px] font-bold text-[#0A6E4E] tabular-nums">
-                {thread.listingPriceKrw === 0
-                  ? '무료나눔 0원'
-                  : `${thread.listingPriceKrw.toLocaleString()}원`}
+                {(listing?.category ?? thread.listingCategory) === '구함' ? (
+                  <span className="text-indigo-700">구함 · 요청중</span>
+                ) : thread.listingPriceKrw === 0 ? (
+                  '무료나눔 0원'
+                ) : (
+                  `${thread.listingPriceKrw.toLocaleString()}원`
+                )}
               </div>
             </div>
           </div>
@@ -715,7 +727,11 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
         {isListingOwner ? (
           isThreadCompleted ? (
             <span className="px-3 py-1.5 rounded-full bg-[#F2F4F3] text-[#6B756F] border border-[#DCE3DF] text-[12px] font-bold whitespace-nowrap shrink-0">
-              {isPaidSale ? '판매 완료됨' : '나눔 완료됨'}
+              {isPaidSale
+                ? '판매 완료됨'
+                : (listing?.category ?? thread.listingCategory) === '구함'
+                  ? '구함 완료됨'
+                  : '나눔 완료됨'}
             </span>
           ) : (
             <button
@@ -724,12 +740,18 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
               className="px-3.5 py-2 rounded-full text-[12px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors bg-[#0A6E4E] hover:bg-[#085C41] text-white"
             >
               <Check className="w-3.5 h-3.5" />
-              <span>{isPaidSale ? '판매 완료' : '나눔 완료'}</span>
+              <span>
+                {isPaidSale
+                  ? '판매 완료'
+                  : (listing?.category ?? thread.listingCategory) === '구함'
+                    ? '구함 완료'
+                    : '나눔 완료'}
+              </span>
             </button>
           )
         ) : isThreadCompleted ? (
           <span className="px-3 py-1.5 rounded-full bg-[#F2F4F3] text-[#6B756F] border border-[#DCE3DF] text-[12px] font-bold whitespace-nowrap shrink-0">
-            나눔 완료됨
+            {(listing?.category ?? thread.listingCategory) === '구함' ? '구함 완료됨' : '나눔 완료됨'}
           </span>
         ) : null}
       </div>
@@ -873,11 +895,18 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
       {/* Quick Intent Chips (shown only when active and drawer closed) */}
       {!drawerOpen && !isThreadCompleted && (
         <div className="bg-white border-t border-[#EEF2EF] px-3 py-2 flex items-center gap-2 overflow-x-auto no-scrollbar shrink-0">
-          {[
-            '👋 무료나눔 받고 싶어요',
-            '💰 알뜰구매 문의드려요',
-            '🚪 문고리 비대면 거래 원해요',
-          ].map((chip) => (
+          {((listing?.category ?? thread.listingCategory) === '구함'
+            ? [
+                '🤝 요청하신 물건 제가 가지고 있어요!',
+                '🚪 문고리 비대면 거래 원해요',
+                '📍 희망 거래 장소 조율해요',
+              ]
+            : [
+                '👋 무료나눔 받고 싶어요',
+                '💰 알뜰구매 문의드려요',
+                '🚪 문고리 비대면 거래 원해요',
+              ]
+          ).map((chip) => (
             <button
               key={chip}
               type="button"

@@ -20,7 +20,14 @@ import {
   X,
 } from 'lucide-react';
 import { HousingType, UserProfile } from '../types';
-import { KOREAN_DISTRICTS, KoreanDistrict } from '../data/districts';
+import { KoreanDistrict } from '../data/districts';
+import {
+  BeopjeongdongEntry,
+  getCachedBeopjeongdongEntries,
+  loadBeopjeongdongEntries,
+  resolveFallbackCoordsForEntry,
+  searchBeopjeongdong,
+} from '../utils/beopjeongdong';
 
 interface LoginScreenProps {
   onLogin: (email: string) => void;
@@ -397,6 +404,35 @@ export const SignupScreen: React.FC<SignupScreenProps> = ({ onBack, onCompleteSi
   );
 };
 
+function renderHighlightedAddress(text: string, rawQuery: string): React.ReactNode {
+  const query = rawQuery.trim();
+  if (!query) return text;
+
+  const lowerText = text.toLowerCase();
+  const tokens = Array.from(
+    new Set(
+      (lowerText.includes(query.toLowerCase()) ? [query] : query.split(/\s+/).filter(Boolean))
+        .sort((a, b) => b.length - a.length),
+    ),
+  );
+  if (tokens.length === 0) return text;
+
+  const escaped = tokens.map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const regex = new RegExp(`(${escaped.join('|')})`, 'gi');
+  const parts = text.split(regex);
+
+  return parts.map((part, idx) => {
+    const isMatch = tokens.some((tok) => part.toLowerCase() === tok.toLowerCase());
+    return isMatch ? (
+      <span key={idx} className="font-bold text-[#2D6A4F]">
+        {part}
+      </span>
+    ) : (
+      <React.Fragment key={idx}>{part}</React.Fragment>
+    );
+  });
+}
+
 interface LocationSettingScreenProps {
   profile: UserProfile;
   onBack: () => void;
@@ -415,70 +451,104 @@ export const LocationSettingScreen: React.FC<LocationSettingScreenProps> = ({
   onBack,
   onConfirmLocation,
 }) => {
-  const [query, setQuery] = useState('');
-  const [selectedDistrict, setSelectedDistrict] = useState<KoreanDistrict>({
+  const currentLocation: KoreanDistrict = {
     fullName: profile.district || '인천 미추홀구 용현동',
     city: '인천광역시',
     gu: profile.gu || '미추홀구',
     dong: profile.dong || '용현동',
     lat: profile.lat || 37.4508,
     lon: profile.lon || 126.6572,
-  });
-  const [housingType, setHousingType] = useState<HousingType>(profile.housingType || '아파트 · 오피스텔');
+  };
+  const currentHousingType: HousingType = profile.housingType || '아파트 · 오피스텔';
+
+  const [query, setQuery] = useState('');
+  const [beopjeongdongList, setBeopjeongdongList] = useState<BeopjeongdongEntry[]>(() =>
+    getCachedBeopjeongdongEntries(),
+  );
+  const [loadingCsv, setLoadingCsv] = useState(() => getCachedBeopjeongdongEntries().length === 0);
+  const [tempLocation, setTempLocation] = useState<KoreanDistrict>(currentLocation);
+  const [tempHousingType, setTempHousingType] = useState<HousingType>(currentHousingType);
   const [showConsentModal, setShowConsentModal] = useState(false);
   const [locating, setLocating] = useState(false);
   const [geoNotice, setGeoNotice] = useState('');
-  const [remoteResults, setRemoteResults] = useState<KoreanDistrict[]>([]);
-
-  const localMatches = query.trim()
-    ? KOREAN_DISTRICTS.filter(
-        (d) =>
-          d.fullName.includes(query.trim()) ||
-          d.dong.includes(query.trim()) ||
-          d.gu.includes(query.trim()) ||
-          d.city.includes(query.trim()),
-      )
-    : [];
 
   useEffect(() => {
-    const trimmed = query.trim();
-    if (trimmed.length < 2) {
-      setRemoteResults([]);
+    setTempLocation({
+      fullName: profile.district || '인천 미추홀구 용현동',
+      city: '인천광역시',
+      gu: profile.gu || '미추홀구',
+      dong: profile.dong || '용현동',
+      lat: profile.lat || 37.4508,
+      lon: profile.lon || 126.6572,
+    });
+    setTempHousingType(profile.housingType || '아파트 · 오피스텔');
+  }, [profile.district, profile.gu, profile.dong, profile.lat, profile.lon, profile.housingType]);
+
+  useEffect(() => {
+    if (beopjeongdongList.length > 0) {
+      setLoadingCsv(false);
       return;
     }
-    const timer = setTimeout(async () => {
+    let mounted = true;
+    loadBeopjeongdongEntries().then((entries) => {
+      if (mounted) {
+        setBeopjeongdongList(entries);
+        setLoadingCsv(false);
+      }
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [beopjeongdongList.length]);
+
+  const matchedEntries = query.trim().length >= 1
+    ? searchBeopjeongdong(beopjeongdongList, query, 15)
+    : [];
+
+  const handleCancel = () => {
+    setTempLocation(currentLocation);
+    setTempHousingType(currentHousingType);
+    setQuery('');
+    setGeoNotice('');
+    setShowConsentModal(false);
+    onBack();
+  };
+
+  const handleSelectEntry = (entry: BeopjeongdongEntry) => {
+    const fallbackCoords = resolveFallbackCoordsForEntry(entry);
+    const nextDistrict: KoreanDistrict = {
+      fullName: entry.fullAddress,
+      city: entry.sido,
+      gu: entry.sigungu,
+      dong: entry.dong,
+      lat: fallbackCoords.lat,
+      lon: fallbackCoords.lon,
+    };
+    setTempLocation(nextDistrict);
+    setQuery('');
+    setGeoNotice(`${entry.fullAddress} 선택됨 · 아래 [이 동네로 설정하기] 버튼을 눌러 확정해 주세요.`);
+
+    // Refine coordinates in temporary draft state only if Nominatim geocoder responds
+    void (async () => {
       try {
-        const res = await fetch(`/api/geocode/search?q=${encodeURIComponent(trimmed)}`);
-        if (res.ok) {
-          const data = (await res.json()) as {
-            results?: Array<{ fullName: string; dong: string; lat: number; lon: number }>;
-          };
-          const mapped: KoreanDistrict[] = (data.results ?? []).map((r) => {
-            const tokens = r.fullName.split(' ');
-            return {
-              fullName: r.fullName,
-              city: tokens[0] ?? '',
-              gu: tokens[1] ?? tokens[0] ?? '',
-              dong: r.dong,
-              lat: r.lat,
-              lon: r.lon,
-            };
-          });
-          setRemoteResults(mapped);
+        const res = await fetch(`/api/geocode/search?q=${encodeURIComponent(entry.fullAddress)}`);
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          results?: Array<{ lat: number; lon: number }>;
+        };
+        const first = data.results?.[0];
+        if (first && Number.isFinite(first.lat) && Number.isFinite(first.lon)) {
+          setTempLocation((prev) =>
+            prev.fullName === entry.fullAddress
+              ? { ...prev, lat: first.lat, lon: first.lon }
+              : prev,
+          );
         }
       } catch {
-        // Ignore network errors on live search
+        // Fallback coordinates already applied to tempLocation
       }
-    }, 350);
-    return () => clearTimeout(timer);
-  }, [query]);
-
-  const combinedResults = [...localMatches];
-  for (const r of remoteResults) {
-    if (!combinedResults.some((c) => c.fullName === r.fullName)) {
-      combinedResults.push(r);
-    }
-  }
+    })();
+  };
 
   const runGeolocation = () => {
     setShowConsentModal(false);
@@ -502,15 +572,16 @@ export const LocationSettingScreen: React.FC<LocationSettingScreenProps> = ({
             lat: number;
             lon: number;
           };
-          setSelectedDistrict({
+          const resolved: KoreanDistrict = {
             fullName: data.fullAddress,
             city: data.city,
             gu: data.gu || data.city || '현재 구',
             dong: data.dong || '현재 동네',
             lat: data.lat,
             lon: data.lon,
-          });
-          setGeoNotice(`현재 위치(${data.fullAddress})로 자동 설정되었습니다.`);
+          };
+          setTempLocation(resolved);
+          setGeoNotice(`현재 위치(${data.fullAddress})가 선택되었어요. 아래 [이 동네로 설정하기] 버튼을 눌러 완료해 주세요.`);
         } catch {
           setGeoNotice('위치 좌표를 한국어 주소로 변환하는 중 오류가 발생했습니다. 검색창을 이용해 주세요.');
         } finally {
@@ -531,14 +602,21 @@ export const LocationSettingScreen: React.FC<LocationSettingScreenProps> = ({
       <header className="h-[54px] px-4 flex items-center justify-between border-b border-[#EEF2EF] shrink-0">
         <button
           type="button"
-          onClick={onBack}
+          onClick={handleCancel}
           aria-label="뒤로가기"
           className="w-9 h-9 -ml-1.5 flex items-center justify-center text-[#141A17] cursor-pointer"
         >
           <ArrowLeft className="w-5 h-5" />
         </button>
-        <span className="text-[16px] font-bold text-[#141A17]">내 동네 설정 (2/2)</span>
-        <span className="w-9" />
+        <span className="text-[16px] font-bold text-[#141A17]">내 동네 설정</span>
+        <button
+          type="button"
+          onClick={handleCancel}
+          aria-label="닫기"
+          className="w-9 h-9 -mr-1.5 flex items-center justify-center text-[#5C6660] cursor-pointer"
+        >
+          <X className="w-5 h-5" />
+        </button>
       </header>
 
       <div className="flex-1 p-5 flex flex-col justify-between">
@@ -576,9 +654,9 @@ export const LocationSettingScreen: React.FC<LocationSettingScreenProps> = ({
             </div>
           )}
 
-          {/* Nationwide Administrative Search */}
+          {/* Nationwide Legal-Dong Direct Search */}
           <label className="block text-[12.5px] font-bold text-[#141A17] mb-1.5">
-            대한민국 전국 행정동 검색
+            동네 이름 직접 검색
           </label>
           <div className="relative mb-2">
             <Search className="w-4 h-4 text-[#6B756F] absolute left-3.5 top-1/2 -translate-y-1/2" />
@@ -586,8 +664,8 @@ export const LocationSettingScreen: React.FC<LocationSettingScreenProps> = ({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="동·읍·면 이름 검색 (예: 용현동, 연남동, 우동)"
-              className="w-full h-11 pl-10 pr-9 rounded-xl bg-[#F7F9F8] border border-[#DCE3DF] text-[13.5px] focus:outline-none focus:border-[#0A6E4E] focus:bg-white"
+              placeholder="동·읍·면·리 검색 (예: 논현동, 역삼동, 매탄동)"
+              className="w-full h-11 pl-10 pr-9 rounded-xl bg-[#F7F9F8] border border-[#DCE3DF] text-[13.5px] focus:outline-none focus:border-[#2D6A4F] focus:bg-white"
             />
             {query && (
               <button
@@ -601,44 +679,47 @@ export const LocationSettingScreen: React.FC<LocationSettingScreenProps> = ({
           </div>
 
           {query.trim().length > 0 && (
-            <div className="mb-3 max-h-40 overflow-y-auto rounded-xl border border-[#DCE3DF] bg-white divide-y divide-[#EEF2EF] shadow-sm">
-              {combinedResults.length === 0 ? (
+            <div className="mb-3 max-h-52 overflow-y-auto rounded-xl border border-[#DCE3DF] bg-white divide-y divide-[#EEF2EF] shadow-sm">
+              {loadingCsv ? (
+                <div className="px-3.5 py-3 text-[12.5px] text-[#6B756F] flex items-center gap-2">
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#2D6A4F]" />
+                  <span>전국 법정동 데이터를 불러오는 중...</span>
+                </div>
+              ) : matchedEntries.length === 0 ? (
                 <div className="px-3.5 py-3 text-[12.5px] text-[#6B756F]">
-                  검색 결과가 없습니다. 동·읍·면 이름을 입력해 보세요.
+                  검색 결과가 없습니다. 시·구·동 또는 읍·면 이름을 입력해 보세요.
                 </div>
               ) : (
-                combinedResults.slice(0, 8).map((item) => (
+                matchedEntries.map((item) => (
                   <button
-                    key={item.fullName}
+                    key={item.code || item.fullAddress}
                     type="button"
-                    onClick={() => {
-                      setSelectedDistrict(item);
-                      setQuery('');
-                      setGeoNotice('');
-                    }}
+                    onClick={() => handleSelectEntry(item)}
                     className="w-full px-3.5 py-2.5 text-left flex items-center justify-between hover:bg-[#F4F8F6] transition-colors cursor-pointer"
                   >
-                    <span className="text-[13.5px] font-medium text-[#141A17]">{item.fullName}</span>
-                    <span className="text-[11px] font-semibold text-[#0A6E4E]">선택</span>
+                    <span className="text-[13.5px] font-medium text-[#141A17] truncate pr-2">
+                      {renderHighlightedAddress(item.fullAddress, query)}
+                    </span>
+                    <span className="text-[11px] font-semibold text-[#2D6A4F] shrink-0">선택</span>
                   </button>
                 ))
               )}
             </div>
           )}
 
-          {/* Selected District Card */}
+          {/* Selected District Card (Temp Draft) */}
           <div className="bg-[#F6F8F7] border border-[#E2E8E4] rounded-2xl px-4 py-3.5 flex items-center justify-between mb-5">
             <div className="flex items-center gap-3 min-w-0">
               <MapPin className="w-5 h-5 text-[#0A6E4E] shrink-0" />
               <div className="min-w-0">
                 <div className="text-[11.5px] text-[#5C6660] font-medium">선택된 우리 동네</div>
                 <div className="text-[15.5px] font-extrabold text-[#141A17] truncate">
-                  {selectedDistrict.fullName}
+                  {tempLocation.fullName}
                 </div>
               </div>
             </div>
             <span className="px-2.5 py-1 rounded-full bg-[#DCF1E7] text-[#0A6E4E] text-[11.5px] font-bold shrink-0">
-              우리 동네 기준 연동
+              {tempLocation.fullName !== currentLocation.fullName ? '변경 예정' : '우리 동네 기준 연동'}
             </span>
           </div>
 
@@ -649,21 +730,21 @@ export const LocationSettingScreen: React.FC<LocationSettingScreenProps> = ({
           <div className="grid grid-cols-2 gap-3">
             <button
               type="button"
-              onClick={() => setHousingType('아파트 · 오피스텔')}
+              onClick={() => setTempHousingType('아파트 · 오피스텔')}
               className={`p-4 rounded-2xl border-2 text-left transition-colors cursor-pointer ${
-                housingType === '아파트 · 오피스텔'
+                tempHousingType === '아파트 · 오피스텔'
                   ? 'bg-[#F0FAF5] border-[#0A6E4E]'
                   : 'bg-[#F7F9F8] border-[#E5EBE7] hover:border-[#C5D1CA]'
               }`}
             >
               <Building2
                 className={`w-6 h-6 mb-2.5 ${
-                  housingType === '아파트 · 오피스텔' ? 'text-[#0A6E4E]' : 'text-[#5C6660]'
+                  tempHousingType === '아파트 · 오피스텔' ? 'text-[#0A6E4E]' : 'text-[#5C6660]'
                 }`}
               />
               <div
                 className={`text-[14px] font-bold mb-0.5 ${
-                  housingType === '아파트 · 오피스텔' ? 'text-[#0A6E4E]' : 'text-[#141A17]'
+                  tempHousingType === '아파트 · 오피스텔' ? 'text-[#0A6E4E]' : 'text-[#141A17]'
                 }`}
               >
                 아파트 · 오피스텔
@@ -673,21 +754,21 @@ export const LocationSettingScreen: React.FC<LocationSettingScreenProps> = ({
 
             <button
               type="button"
-              onClick={() => setHousingType('빌라 · 단독 · 원룸')}
+              onClick={() => setTempHousingType('빌라 · 단독 · 원룸')}
               className={`p-4 rounded-2xl border-2 text-left transition-colors cursor-pointer ${
-                housingType === '빌라 · 단독 · 원룸'
+                tempHousingType === '빌라 · 단독 · 원룸'
                   ? 'bg-[#F0FAF5] border-[#0A6E4E]'
                   : 'bg-[#F7F9F8] border-[#E5EBE7] hover:border-[#C5D1CA]'
               }`}
             >
               <Home
                 className={`w-6 h-6 mb-2.5 ${
-                  housingType === '빌라 · 단독 · 원룸' ? 'text-[#0A6E4E]' : 'text-[#5C6660]'
+                  tempHousingType === '빌라 · 단독 · 원룸' ? 'text-[#0A6E4E]' : 'text-[#5C6660]'
                 }`}
               />
               <div
                 className={`text-[14px] font-bold mb-0.5 ${
-                  housingType === '빌라 · 단독 · 원룸' ? 'text-[#0A6E4E]' : 'text-[#141A17]'
+                  tempHousingType === '빌라 · 단독 · 원룸' ? 'text-[#0A6E4E]' : 'text-[#141A17]'
                 }`}
               >
                 빌라 · 단독 · 원룸
@@ -701,24 +782,30 @@ export const LocationSettingScreen: React.FC<LocationSettingScreenProps> = ({
           type="button"
           onClick={() =>
             onConfirmLocation({
-              district: selectedDistrict.fullName,
-              gu: selectedDistrict.gu,
-              dong: selectedDistrict.dong,
-              lat: selectedDistrict.lat,
-              lon: selectedDistrict.lon,
-              housingType,
+              district: tempLocation.fullName,
+              gu: tempLocation.gu,
+              dong: tempLocation.dong,
+              lat: tempLocation.lat,
+              lon: tempLocation.lon,
+              housingType: tempHousingType,
             })
           }
           className="w-full h-12 rounded-xl bg-[#0A6E4E] hover:bg-[#085C41] text-white font-bold text-[15px] transition-colors cursor-pointer mt-6"
         >
-          이 기준으로 분리핏 시작하기
+          이 동네로 설정하기
         </button>
       </div>
 
       {/* Location Permission Consent Modal */}
       {showConsentModal && (
-        <div className="absolute inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-5">
-          <div className="w-full bg-white rounded-3xl p-5 shadow-xl">
+        <div
+          onClick={() => setShowConsentModal(false)}
+          className="absolute inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-5"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full bg-white rounded-3xl p-5 shadow-xl"
+          >
             <div className="w-11 h-11 rounded-2xl bg-[#EAF7F1] text-[#0A6E4E] flex items-center justify-center mb-3">
               <MapPin className="w-6 h-6" />
             </div>

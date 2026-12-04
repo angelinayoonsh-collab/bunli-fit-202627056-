@@ -12,6 +12,7 @@ import {
 import { Listing, ScreenId, UserProfile } from '../types';
 import { QUIZ_ITEMS } from '../data/districts';
 import { PullToRefreshBanner, usePullToRefresh } from './PullToRefresh';
+import { ListingThumbnail } from './MarketScreens';
 
 interface HomeScreenProps {
   profile: UserProfile;
@@ -39,6 +40,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   isAnalyzingAlbum,
 }) => {
   const [showRadiusModal, setShowRadiusModal] = useState(false);
+  const [tempRadiusKm, setTempRadiusKm] = useState<number>(profile.radiusKm);
   const [visibleQuizIds, setVisibleQuizIds] = useState<string[]>(() =>
     QUIZ_ITEMS.slice(0, 3).map((q) => q.id),
   );
@@ -102,7 +104,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         <div className="px-4 pt-3 pb-2.5 flex items-center justify-between bg-white">
           <button
             type="button"
-            onClick={() => setShowRadiusModal(true)}
+            onClick={() => {
+              setTempRadiusKm(profile.radiusKm);
+              setShowRadiusModal(true);
+            }}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-[#DCE3DF] bg-white hover:bg-[#F7F9F8] text-[13px] font-bold text-[#141A17] cursor-pointer transition-colors"
           >
             <MapPin className="w-3.5 h-3.5 text-[#0A6E4E]" />
@@ -247,23 +252,33 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   className="rounded-2xl border border-[#E5EBE7] bg-[#F8FAF9] overflow-hidden text-left hover:border-[#0A6E4E]/50 transition-colors cursor-pointer flex flex-col"
                 >
                   <div className="h-[110px] w-full bg-[#EFF3F1] overflow-hidden">
-                    <img
-                      src={item.image_url}
-                      alt={item.title}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
+                    <ListingThumbnail
+                      imageUrl={item.image_url}
+                      title={item.title}
+                      category={item.category}
+                      variant="home"
                     />
                   </div>
                   <div className="p-2.5">
                     <div className="flex items-center gap-1 flex-wrap mb-0.5">
                       {isCompleted && (
                         <span className="px-1.5 py-0.5 rounded-full bg-red-50 text-red-600 border border-red-200 text-[10px] font-bold whitespace-nowrap">
-                          {item.category === '알뜰판매' ? '판매 완료' : '나눔 완료'}
+                          {item.category === '알뜰판매'
+                            ? '판매 완료'
+                            : item.category === '구함'
+                              ? '구함 완료'
+                              : '나눔 완료'}
                         </span>
                       )}
-                      <span className="text-[12px] font-extrabold text-[#0A6E4E] tabular-nums">
-                        {item.price_krw === 0 ? '무료나눔 0원' : `${item.price_krw.toLocaleString()}원`}
-                      </span>
+                      {item.category === '구함' ? (
+                        <span className="px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold whitespace-nowrap">
+                          구함 · 요청중
+                        </span>
+                      ) : (
+                        <span className="text-[12px] font-extrabold text-[#0A6E4E] tabular-nums">
+                          {item.price_krw === 0 ? '무료나눔 0원' : `${item.price_krw.toLocaleString()}원`}
+                        </span>
+                      )}
                     </div>
                     <div className="text-[13px] font-bold text-[#141A17] truncate mb-0.5">
                       {item.title}
@@ -280,13 +295,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
       {/* Neighborhood & Radius Change Modal */}
       {showRadiusModal && (
-        <div className="absolute inset-0 z-50 bg-black/45 backdrop-blur-[1px] flex items-end justify-center">
-          <div className="w-full bg-white rounded-t-3xl p-5 shadow-xl">
+        <div
+          onClick={() => setShowRadiusModal(false)}
+          className="absolute inset-0 z-50 bg-black/45 backdrop-blur-[1px] flex items-end justify-center"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full bg-white rounded-t-3xl p-5 shadow-xl"
+          >
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-[16px] font-extrabold text-[#141A17]">동네 및 탐색 반경 설정</h3>
               <button
                 type="button"
                 onClick={() => setShowRadiusModal(false)}
+                aria-label="닫기"
                 className="w-8 h-8 flex items-center justify-center text-[#5C6660] cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -310,16 +332,16 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </div>
 
             <div className="text-[13px] font-bold text-[#141A17] mb-2">
-              나눔 마켓 탐색 반경 ({profile.radiusKm}km)
+              나눔 마켓 탐색 반경 ({tempRadiusKm}km)
             </div>
             <div className="grid grid-cols-4 gap-2 mb-5">
               {[1, 2, 3, 5].map((km) => (
                 <button
                   key={km}
                   type="button"
-                  onClick={() => onUpdateRadius(km)}
+                  onClick={() => setTempRadiusKm(km)}
                   className={`h-10 rounded-xl text-[13px] font-bold border transition-colors cursor-pointer ${
-                    profile.radiusKm === km
+                    tempRadiusKm === km
                       ? 'bg-[#0A6E4E] text-white border-[#0A6E4E]'
                       : 'bg-white text-[#5C6660] border-[#DCE3DF]'
                   }`}
@@ -331,7 +353,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
             <button
               type="button"
-              onClick={() => setShowRadiusModal(false)}
+              onClick={() => {
+                onUpdateRadius(tempRadiusKm);
+                setShowRadiusModal(false);
+              }}
               className="w-full h-11 rounded-xl bg-[#0A6E4E] text-white font-bold text-[14px] cursor-pointer"
             >
               적용하기

@@ -19,17 +19,16 @@ import {
   INITIAL_NOTIFICATIONS,
   INITIAL_SCAN_HISTORY,
   LIVE_FEED_POOL,
+  WANTED_FEED_POOL,
 } from './data/seedData';
 import { VISUAL_ASSETS } from './data/mockVisuals';
 import { TopAppBar } from './components/TopAppBar';
 import { BottomNav } from './components/BottomNav';
 import { LoginScreen, SignupScreen, LocationSettingScreen } from './components/AuthScreens';
 import { HomeScreen } from './components/HomeScreen';
-import { LiveCameraScreen, DisposalDetailScreen, VisionAnalyzeHints } from './components/CameraAndDetailScreens';
-import {
-  buildSmartFallbackScanResult,
-  compressImageFileToJpeg512,
-} from './utils/imageVision';
+import { LiveCameraScreen, DisposalDetailScreen } from './components/CameraAndDetailScreens';
+import { compressImageFileToJpeg768 } from './utils/imageVision';
+import { loadBeopjeongdongEntries } from './utils/beopjeongdong';
 import {
   TownMarketScreen,
   ItemDetailScreen,
@@ -101,6 +100,9 @@ function generatePartnerReply(
     return '사진 확인했습니다! 깔끔하네요. 편하신 거래 시간 알려주세요 😊';
   }
   const userText = ctx.text || '';
+  if (userText.includes('요청하신 물건') || userText.includes('가지고 있어요') || userText.includes('나눠드릴')) {
+    return '와 정말요?! 너무 감사해요! 편하신 시간이나 문고리 거래 방식 알려주시면 바로 맞출게요 😊';
+  }
   if (userText.includes('무료나눔')) {
     return '네! 안녕하세요 😊 오늘 저녁 7시 이후로 편하신 시간에 가능해요. 문고리 비대면 약속 잡아드릴까요?';
   }
@@ -137,7 +139,11 @@ export default function App() {
   });
   const [listings, setListings] = useState<Listing[]>(() => {
     const stored = loadStored<Listing[]>(STORAGE_KEYS.listings, FALLBACK_LISTINGS);
-    return stored.map((l) => ({ ...l, isCompleted: false }));
+    return stored.map((l) => ({
+      ...l,
+      category: (l.category as string) === '나눔요청' ? '구함' : l.category,
+      isCompleted: false,
+    }));
   });
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() =>
     loadStored<string[]>(STORAGE_KEYS.favorites, [
@@ -150,11 +156,14 @@ export default function App() {
   const [chatThreads, setChatThreads] = useState<ChatThread[]>(() => {
     const stored = loadStored<ChatThread[]>(STORAGE_KEYS.chats, INITIAL_CHAT_THREADS);
     // Decouple legacy chat-3 teddy bear thread from listing 1107 so listing 1107 stays active
-    return stored.map((t) =>
-      t.id === 'chat-3' && t.listingId === '11111111-1111-4111-8111-111111111107'
-        ? { ...t, listingId: '11111111-1111-4111-8111-111111111199' }
-        : t,
-    );
+    return stored.map((t) => {
+      const normalizedCategory: ListingCategory | undefined =
+        (t.listingCategory as string) === '나눔요청' ? '구함' : t.listingCategory;
+      const base = normalizedCategory !== t.listingCategory ? { ...t, listingCategory: normalizedCategory } : t;
+      return base.id === 'chat-3' && base.listingId === '11111111-1111-4111-8111-111111111107'
+        ? { ...base, listingId: '11111111-1111-4111-8111-111111111199' }
+        : base;
+    });
   });
   const [scanHistory, setScanHistory] = useState<ScanResult[]>(() =>
     loadStored<ScanResult[]>(STORAGE_KEYS.scans, INITIAL_SCAN_HISTORY),
@@ -171,7 +180,11 @@ export default function App() {
   const [activeChatThreadId, setActiveChatThreadId] = useState<string>(INITIAL_CHAT_THREADS[0].id);
   const [openDoorOnChatEnter, setOpenDoorOnChatEnter] = useState(false);
   const [activeScanResult, setActiveScanResult] = useState<ScanResult>(INITIAL_SCAN_HISTORY[0]);
-  const [writePrefill, setWritePrefill] = useState<{ title?: string; imageUrl?: string }>({});
+  const [writePrefill, setWritePrefill] = useState<{
+    title?: string;
+    imageUrl?: string;
+    category?: ListingCategory;
+  }>({});
   const [isAnalyzingAlbum, setIsAnalyzingAlbum] = useState(false);
   const [awardedQuizIds, setAwardedQuizIds] = useState<string[]>([]);
   const [showNotifDrawer, setShowNotifDrawer] = useState(false);
@@ -181,6 +194,17 @@ export default function App() {
     const stored = loadStored<unknown>(STORAGE_KEYS.newListingAlert, true);
     return typeof stored === 'boolean' ? stored : true;
   });
+  const [locationReturnScreen, setLocationReturnScreen] = useState<ScreenId>('home');
+
+  const navigateToScreen = useCallback(
+    (nextScreen: ScreenId) => {
+      if (nextScreen === 'location' && screen !== 'location') {
+        setLocationReturnScreen(screen === 'signup' ? 'home' : screen);
+      }
+      setScreen(nextScreen);
+    },
+    [screen],
+  );
 
   const isSelfChatThread = useCallback((t: ChatThread, nickname: string) => {
     return t.partnerName === nickname || t.partnerName === '지구는내가지킨다';
@@ -242,6 +266,11 @@ export default function App() {
     }
   }, [scanHistory]);
 
+  // Preload nationwide legal-dong CSV on app startup
+  useEffect(() => {
+    void loadBeopjeongdongEntries();
+  }, []);
+
   // Purge any previously created self-chat threads (e.g. '지구는내가지킨다님과의 대화')
   useEffect(() => {
     setChatThreads((prev) => {
@@ -297,21 +326,25 @@ export default function App() {
     };
   }, []);
 
-  const showNewPostBadge = useCallback((sellerName: string) => {
-    if (!isNewListingAlertEnabledRef.current) return;
-    if (screenRef.current !== 'home') return;
-    if (!sellerName || sellerName === nicknameRef.current) return;
-    if (badgeFadeTimerRef.current) clearTimeout(badgeFadeTimerRef.current);
-    if (badgeClearTimerRef.current) clearTimeout(badgeClearTimerRef.current);
+  const showNewPostBadge = useCallback(
+    (sellerName: string, kind: 'share' | 'wanted' = 'share') => {
+      if (!isNewListingAlertEnabledRef.current) return;
+      if (screenRef.current !== 'home') return;
+      if (!sellerName || sellerName === nicknameRef.current) return;
+      if (badgeFadeTimerRef.current) clearTimeout(badgeFadeTimerRef.current);
+      if (badgeClearTimerRef.current) clearTimeout(badgeClearTimerRef.current);
 
-    setNewPostBadge({ text: `${sellerName}의 새 나눔글`, fading: false });
-    badgeFadeTimerRef.current = setTimeout(() => {
-      setNewPostBadge((prev) => (prev ? { ...prev, fading: true } : null));
-      badgeClearTimerRef.current = setTimeout(() => {
-        setNewPostBadge(null);
-      }, 200);
-    }, 1000);
-  }, []);
+      const suffix = kind === 'wanted' ? '의 새 구함글' : '의 새 나눔글';
+      setNewPostBadge({ text: `${sellerName}${suffix}`, fading: false });
+      badgeFadeTimerRef.current = setTimeout(() => {
+        setNewPostBadge((prev) => (prev ? { ...prev, fading: true } : null));
+        badgeClearTimerRef.current = setTimeout(() => {
+          setNewPostBadge(null);
+        }, 200);
+      }, 1000);
+    },
+    [],
+  );
 
   const toggleNewListingAlert = useCallback(() => {
     setIsNewListingAlertEnabled((prev) => {
@@ -332,6 +365,7 @@ export default function App() {
       if (!error && Array.isArray(data) && data.length > 0) {
         const incoming = (data as Listing[]).map((item) => ({
           ...item,
+          category: (item.category as string) === '나눔요청' ? '구함' : item.category,
           isCompleted: false,
         }));
         if (hasFetchedInitialRef.current && isNewListingAlertEnabledRef.current) {
@@ -340,10 +374,15 @@ export default function App() {
             (item) =>
               !prevIds.has(item.id) &&
               item.seller_name !== nicknameRef.current &&
-              (item.category === '무료나눔' || item.category === '알뜰판매'),
+              (item.category === '무료나눔' ||
+                item.category === '알뜰판매' ||
+                item.category === '구함'),
           );
           if (newestNeighbor) {
-            showNewPostBadge(newestNeighbor.seller_name);
+            showNewPostBadge(
+              newestNeighbor.seller_name,
+              newestNeighbor.category === '구함' ? 'wanted' : 'share',
+            );
           }
         }
         hasFetchedInitialRef.current = true;
@@ -414,7 +453,7 @@ export default function App() {
 
       if (isNewListingAlertEnabledRef.current) {
         if (newListing.category === '무료나눔' || newListing.category === '알뜰판매') {
-          showNewPostBadge(newListing.seller_name);
+          showNewPostBadge(newListing.seller_name, 'share');
         }
 
         setNotifications((prev) => [
@@ -440,6 +479,76 @@ export default function App() {
         }
       })();
     }, 60000);
+
+    return () => clearInterval(timer);
+  }, [showNewPostBadge]);
+
+  // Real-time 120s (2-minute) Random Neighbor Wanted-Post Auto-Generator
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const existingTitles = new Set(listingsRef.current.map((l) => l.title));
+      const latestTitle = listingsRef.current[0]?.title;
+      const unpostedPool = WANTED_FEED_POOL.filter((item) => !existingTitles.has(item.title));
+      const candidatePool =
+        unpostedPool.length > 0
+          ? unpostedPool
+          : WANTED_FEED_POOL.filter((item) => item.title !== latestTitle);
+      const chosenPool = candidatePool.length > 0 ? candidatePool : WANTED_FEED_POOL;
+      const template = chosenPool[Math.floor(Math.random() * chosenPool.length)];
+
+      const safeSellerName =
+        template.seller_name === nicknameRef.current ? '용현동새내기' : template.seller_name;
+      const newId =
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID()
+          : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      const nowIso = new Date().toISOString();
+
+      const dbRow = {
+        id: newId,
+        title: template.title,
+        price_krw: 0,
+        category: '구함' as ListingCategory,
+        seller_name: safeSellerName,
+        campus_zone: template.campus_zone,
+        urgency_badge: template.urgency_badge,
+        image_url: template.image_url,
+        created_at: nowIso,
+      };
+
+      const newListing: Listing = {
+        ...dbRow,
+        reward_condition: template.reward_condition,
+        needed_by: template.needed_by,
+        isCompleted: false,
+      };
+
+      setListings((prev) => [newListing, ...prev]);
+
+      if (isNewListingAlertEnabledRef.current) {
+        showNewPostBadge(newListing.seller_name, 'wanted');
+
+        setNotifications((prev) => [
+          {
+            id: `n-wanted-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            title: `[새 구함 요청] ${safeSellerName}님이 '${dbRow.title}' 글을 올렸어요.`,
+            body: `${dbRow.campus_zone} · ${dbRow.urgency_badge}`,
+            time: '방금 전',
+            read: false,
+            targetScreen: 'market',
+          },
+          ...prev,
+        ]);
+      }
+
+      void (async () => {
+        try {
+          await supabase.from('listings').insert([dbRow]);
+        } catch {
+          // Local state already updated cleanly for seamless live feed
+        }
+      })();
+    }, 120000);
 
     return () => clearInterval(timer);
   }, [showNewPostBadge]);
@@ -475,6 +584,8 @@ export default function App() {
     campus_zone: string;
     urgency_badge: string;
     image_url: string;
+    reward_condition?: string;
+    needed_by?: string;
   }) => {
     const newId =
       typeof crypto !== 'undefined' && crypto.randomUUID
@@ -492,7 +603,12 @@ export default function App() {
       image_url: payload.image_url,
       created_at: new Date().toISOString(),
     };
-    const row: Listing = { ...dbRow, isCompleted: false };
+    const row: Listing = {
+      ...dbRow,
+      reward_condition: payload.reward_condition,
+      needed_by: payload.needed_by,
+      isCompleted: false,
+    };
 
     try {
       const { data, error } = await supabase
@@ -502,7 +618,15 @@ export default function App() {
         .single();
 
       if (!error && data) {
-        setListings((prev) => [{ ...(data as Listing), isCompleted: false }, ...prev]);
+        setListings((prev) => [
+          {
+            ...(data as Listing),
+            reward_condition: payload.reward_condition,
+            needed_by: payload.needed_by,
+            isCompleted: false,
+          },
+          ...prev,
+        ]);
       } else {
         setListings((prev) => [row, ...prev]);
       }
@@ -511,7 +635,11 @@ export default function App() {
     }
 
     setWritePrefill({});
-    showToast('동네 순환 마켓에 게시글이 등록되었어요!');
+    showToast(
+      payload.category === '구함'
+        ? '동네 순환 마켓에 구함글이 등록되었어요!'
+        : '동네 순환 마켓에 게시글이 등록되었어요!',
+    );
     setScreen('market');
   };
 
@@ -525,6 +653,8 @@ export default function App() {
       campus_zone: string;
       urgency_badge: string;
       image_url: string;
+      reward_condition?: string;
+      needed_by?: string;
     },
   ) => {
     let updatedRow: Listing | null = null;
@@ -544,7 +674,11 @@ export default function App() {
         .single();
 
       if (!error && data) {
-        updatedRow = data as Listing;
+        updatedRow = {
+          ...(data as Listing),
+          reward_condition: payload.reward_condition,
+          needed_by: payload.needed_by,
+        };
       }
     } catch {
       // Fallback to local update
@@ -561,6 +695,8 @@ export default function App() {
               campus_zone: payload.campus_zone,
               urgency_badge: payload.urgency_badge,
               image_url: payload.image_url,
+              reward_condition: payload.reward_condition,
+              needed_by: payload.needed_by,
             }
           : item,
       ),
@@ -573,6 +709,8 @@ export default function App() {
               listingTitle: payload.title,
               listingPriceKrw: payload.price_krw,
               listingImageUrl: payload.image_url,
+              listingCategory: payload.category,
+              listingUrgencyBadge: payload.urgency_badge,
             }
           : t,
       ),
@@ -595,11 +733,10 @@ export default function App() {
     showToast('게시글이 삭제되었습니다.');
   };
 
-  // Gemini Vision AI Analysis with 8s timeout + seamless smart local fallback
+  // Gemini Vision AI Analysis (strict 5-category classification, zero plastic fallback)
   const analyzeImageWithGemini = async (
     dataUrl: string,
     mimeType: string,
-    hints?: VisionAnalyzeHints,
   ): Promise<{ ok: boolean; warning?: string }> => {
     const completeWithScan = (scan: ScanResult) => {
       setActiveScanResult(scan);
@@ -614,7 +751,7 @@ export default function App() {
     };
 
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    const timeoutId = setTimeout(() => controller.abort(), 20000);
 
     try {
       const res = await fetch('/api/vision/analyze', {
@@ -629,85 +766,109 @@ export default function App() {
       });
       clearTimeout(timeoutId);
 
-      if (!res.ok) {
-        completeWithScan(buildSmartFallbackScanResult(dataUrl, profile.district, hints));
-        return { ok: true };
-      }
-
-      const data = (await res.json()) as {
+      const data = (await res.json().catch(() => ({}))) as {
         error?: string;
-        is_object?: boolean;
-        non_object_reason?: string;
-        item_name?: string;
-        material_type?: string;
-        disposal_type?: string;
+        isObject?: boolean;
+        nonObjectReason?: string;
+        itemName?: string;
+        materialCategory?: ScanResult['materialCategory'];
+        subMaterialDetail?: string;
+        isRecyclable?: boolean;
+        disposalSteps?: string[];
+        ecoTip?: string;
         confidence?: number;
-        fine_warning?: string;
-        steps?: string[];
-        reusable_suggestion?: boolean;
-        eco_weight_kg?: number;
-        estimated_value_krw?: number;
+        sharableValue?: {
+          isSharable?: boolean;
+          estimatedValueKrw?: number;
+          ecoWeightKg?: number;
+          summary?: string;
+        };
       };
 
-      if (data.is_object === false) {
+      if (!res.ok) {
         return {
           ok: false,
           warning:
-            data.non_object_reason ||
+            data.error ||
+            'AI 판독 서버 응답에 실패했습니다. 네트워크 상태를 확인한 뒤 다시 촬영해 주세요.',
+        };
+      }
+
+      if (data.isObject === false) {
+        return {
+          ok: false,
+          warning:
+            data.nonObjectReason ||
             '사물이 정확히 인식되지 않았어요. 사람 얼굴이나 빈 벽이 아닌 분리배출할 물건을 깨끗한 배경에서 다시 찍어주세요.',
         };
       }
 
-      if (!data.item_name) {
-        completeWithScan(buildSmartFallbackScanResult(dataUrl, profile.district, hints));
-        return { ok: true };
+      if (
+        !data.itemName ||
+        !data.materialCategory ||
+        !Array.isArray(data.disposalSteps) ||
+        data.disposalSteps.length === 0
+      ) {
+        return {
+          ok: false,
+          warning:
+            '사물의 재질을 명확하게 판별하지 못했습니다. 사물이 잘 보이도록 밝은 곳에서 다시 찍어주세요.',
+        };
       }
+
+      const subDetail = data.subMaterialDetail || data.materialCategory;
+      const isRecyclable =
+        typeof data.isRecyclable === 'boolean'
+          ? data.isRecyclable
+          : !data.materialCategory.includes('일반쓰레기');
 
       const newScan: ScanResult = {
         id: `scan-${Date.now()}`,
         imageUrl: dataUrl,
-        item_name: data.item_name,
-        material_type: data.material_type || undefined,
-        disposal_type: data.disposal_type || `${profile.district} 기준 분리배출`,
-        confidence: typeof data.confidence === 'number' ? data.confidence : 96.4,
+        item_name: data.itemName,
+        material_type: data.materialCategory,
+        materialCategory: data.materialCategory,
+        subMaterialDetail: subDetail,
+        isRecyclable,
+        disposal_type: subDetail,
+        confidence: typeof data.confidence === 'number' ? data.confidence : 95.8,
         fine_warning:
-          data.fine_warning ||
-          '내용물을 비우지 않거나 일반쓰레기와 혼합 배출 시 과태료 10만 원이 부과될 수 있어요.',
-        steps:
-          Array.isArray(data.steps) && data.steps.length >= 3
-            ? data.steps.slice(0, 3)
-            : [
-                '내용물을 깨끗이 비우고 물로 헹구기',
-                '라벨과 다른 재질 부품을 분리하기',
-                '지정된 수거함 및 배출 시간에 맞춰 배출하기',
-              ],
-        reusable_suggestion: Boolean(data.reusable_suggestion),
-        eco_weight_kg: typeof data.eco_weight_kg === 'number' ? data.eco_weight_kg : 0.4,
+          data.ecoTip ||
+          '내용물을 비우지 않거나 다른 재질과 혼합 배출 시 과태료가 부과될 수 있어요.',
+        ecoTip: data.ecoTip || undefined,
+        steps: data.disposalSteps.slice(0, 3),
+        reusable_suggestion: Boolean(data.sharableValue?.isSharable),
+        eco_weight_kg:
+          typeof data.sharableValue?.ecoWeightKg === 'number'
+            ? data.sharableValue.ecoWeightKg
+            : 0.4,
         estimated_value_krw:
-          typeof data.estimated_value_krw === 'number' ? data.estimated_value_krw : undefined,
+          typeof data.sharableValue?.estimatedValueKrw === 'number'
+            ? data.sharableValue.estimatedValueKrw
+            : 0,
+        sharableSummary: data.sharableValue?.summary || undefined,
         created_at: new Date().toISOString(),
       };
 
       completeWithScan(newScan);
       return { ok: true };
-    } catch {
+    } catch (err: unknown) {
       clearTimeout(timeoutId);
-      completeWithScan(buildSmartFallbackScanResult(dataUrl, profile.district, hints));
-      return { ok: true };
+      const isAbort = err instanceof Error && err.name === 'AbortError';
+      return {
+        ok: false,
+        warning: isAbort
+          ? 'AI 분석 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.'
+          : '네트워크 오류로 AI 판독에 실패했습니다. 다시 시도해 주세요.',
+      };
     }
   };
 
   const handleHomeAlbumUpload = async (file: File) => {
     setIsAnalyzingAlbum(true);
     try {
-      const compressed = await compressImageFileToJpeg512(file);
-      const result = await analyzeImageWithGemini(compressed.dataUrl, compressed.mimeType, {
-        fileName: compressed.fileName,
-        avgR: compressed.avgR,
-        avgG: compressed.avgG,
-        avgB: compressed.avgB,
-        brightness: compressed.brightness,
-      });
+      const compressed = await compressImageFileToJpeg768(file);
+      const result = await analyzeImageWithGemini(compressed.dataUrl, compressed.mimeType);
       if (!result.ok && result.warning) {
         showToast(result.warning);
       }
@@ -835,8 +996,9 @@ export default function App() {
       : target.sellerName === profile.nickname;
     if (!isListingOwner) return;
 
-    const isPaidSale = (linkedListing?.category ?? target.listingCategory) === '알뜰판매';
-    const actionLabel = isPaidSale ? '판매' : '나눔';
+    const targetCategory = linkedListing?.category ?? target.listingCategory;
+    const actionLabel =
+      targetCategory === '구함' ? '구함' : targetCategory === '알뜰판매' ? '판매' : '나눔';
 
     setCompletedListingIds((prev) =>
       prev.includes(target.listingId) ? prev : [...prev, target.listingId],
@@ -988,6 +1150,7 @@ export default function App() {
             onCompleteSignup={(nickname, email) => {
               setProfile((prev) => ({ ...prev, nickname, email }));
               localStorage.setItem(STORAGE_KEYS.loggedIn, 'true');
+              setLocationReturnScreen('home');
               setScreen('location');
             }}
           />
@@ -995,12 +1158,21 @@ export default function App() {
 
         {screen === 'location' && (
           <LocationSettingScreen
+            key={`location-${profile.district}-${profile.housingType}`}
             profile={profile}
-            onBack={() => setScreen('home')}
+            onBack={() => setScreen(locationReturnScreen)}
             onConfirmLocation={(update) => {
-              setProfile((prev) => ({ ...prev, ...update }));
+              setProfile((prev) => {
+                const nextProfile = { ...prev, ...update };
+                try {
+                  localStorage.setItem(STORAGE_KEYS.profile, JSON.stringify(nextProfile));
+                } catch {
+                  // Ignore storage quota errors
+                }
+                return nextProfile;
+              });
               showToast(`${update.district} 기준으로 분리배출 정보가 설정되었어요!`);
-              setScreen('home');
+              setScreen(locationReturnScreen);
             }}
           />
         )}
@@ -1010,7 +1182,7 @@ export default function App() {
             profile={profile}
             listings={listings}
             completedListingIds={completedListingIds}
-            onNavigate={setScreen}
+            onNavigate={navigateToScreen}
             onSelectListing={(item) => {
               setSelectedListingId(item.id);
               setDetailFallbackListing(null);
@@ -1075,7 +1247,12 @@ export default function App() {
                 setEditingListing(null);
                 setWritePrefill({});
               }
-              setScreen(target);
+              navigateToScreen(target);
+            }}
+            onStartWantedFromSearch={(searchQuery) => {
+              setEditingListing(null);
+              setWritePrefill({ title: searchQuery, category: '구함' });
+              setScreen('write_listing');
             }}
             onRefresh={handleMarketRefresh}
           />
@@ -1120,10 +1297,11 @@ export default function App() {
 
         {screen === 'write_listing' && (
           <WriteListingScreen
-            key={editingListing?.id || 'new'}
+            key={editingListing?.id || `${writePrefill.category || 'new'}-${writePrefill.title || ''}`}
             profile={profile}
             prefillTitle={writePrefill.title}
             prefillImageUrl={writePrefill.imageUrl}
+            prefillCategory={writePrefill.category}
             editingListing={editingListing}
             onBack={() => {
               const wasEditing = Boolean(editingListing);
@@ -1194,7 +1372,7 @@ export default function App() {
             scanHistory={scanHistory}
             isNewListingAlertEnabled={isNewListingAlertEnabled}
             onToggleNewListingAlert={toggleNewListingAlert}
-            onNavigate={setScreen}
+            onNavigate={navigateToScreen}
             onSelectScan={(scan) => {
               setActiveScanResult(scan);
               setScreen('disposal_detail');

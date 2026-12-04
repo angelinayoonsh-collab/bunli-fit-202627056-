@@ -16,9 +16,16 @@ export type ScreenId =
   | 'mypage'
   | 'favorites';
 
-export type ListingCategory = '무료나눔' | '알뜰판매' | '나눔요청';
+export type ListingCategory = '무료나눔' | '알뜰판매' | '구함';
 
 export type HousingType = '아파트 · 오피스텔' | '빌라 · 단독 · 원룸';
+
+export type MaterialCategory =
+  | '종이류'
+  | '플라스틱류'
+  | '비닐류'
+  | '금속·캔·유리병류'
+  | '음식물 쓰레기 및 일반쓰레기';
 
 // Exact PostgreSQL `listings` table schema
 export interface Listing {
@@ -32,14 +39,16 @@ export interface Listing {
   image_url: string;
   created_at: string;
   isCompleted?: boolean;
+  reward_condition?: string;
+  needed_by?: string;
 }
 
 export interface UserProfile {
   nickname: string;
   email: string;
-  district: string; // e.g., "인천 미추홀구 용현동"
-  gu: string;       // e.g., "미추홀구"
-  dong: string;     // e.g., "용현동"
+  district: string; // e.g., "인천광역시 남동구 논현동"
+  gu: string;       // e.g., "남동구"
+  dong: string;     // e.g., "논현동"
   lat: number;
   lon: number;
   radiusKm: number;
@@ -59,13 +68,18 @@ export interface ScanResult {
   imageUrl: string;
   item_name: string;
   material_type?: string;
+  materialCategory?: MaterialCategory;
+  subMaterialDetail?: string;
+  isRecyclable?: boolean;
   disposal_type: string;
   confidence: number;
   fine_warning: string;
+  ecoTip?: string;
   steps: string[];
   reusable_suggestion: boolean;
   eco_weight_kg: number;
   estimated_value_krw?: number;
+  sharableSummary?: string;
   created_at: string;
 }
 

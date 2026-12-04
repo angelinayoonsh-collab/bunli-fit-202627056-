@@ -15,21 +15,14 @@ import {
   HeartHandshake,
   Loader2,
   AlertTriangle,
+  Leaf,
 } from 'lucide-react';
-import { ScanResult, ScreenId, UserProfile } from '../types';
+import { MaterialCategory, ScanResult, ScreenId, UserProfile } from '../types';
 import { VISUAL_ASSETS } from '../data/mockVisuals';
 import {
-  compressImageFileToJpeg512,
-  compressSourceToJpeg512,
+  compressImageFileToJpeg768,
+  compressSourceToJpeg768,
 } from '../utils/imageVision';
-
-export interface VisionAnalyzeHints {
-  fileName?: string;
-  avgR?: number;
-  avgG?: number;
-  avgB?: number;
-  brightness?: number;
-}
 
 interface LiveCameraScreenProps {
   profile: UserProfile;
@@ -37,7 +30,6 @@ interface LiveCameraScreenProps {
   onAnalyzeImage: (
     dataUrl: string,
     mimeType: string,
-    hints?: VisionAnalyzeHints,
   ) => Promise<{ ok: boolean; warning?: string }>;
   onQuickClassifyResult: (result: ScanResult) => void;
 }
@@ -112,27 +104,23 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
     if (cameraReady && videoRef.current) {
       const video = videoRef.current;
       try {
-        const compressed = compressSourceToJpeg512(
+        const compressed = compressSourceToJpeg768(
           video,
-          video.videoWidth || 640,
-          video.videoHeight || 480,
+          video.videoWidth || 768,
+          video.videoHeight || 576,
           'camera_capture.jpg',
         );
         setAnalyzing(true);
-        const res = await onAnalyzeImage(compressed.dataUrl, compressed.mimeType, {
-          fileName: compressed.fileName,
-          avgR: compressed.avgR,
-          avgG: compressed.avgG,
-          avgB: compressed.avgB,
-          brightness: compressed.brightness,
-        });
+        const res = await onAnalyzeImage(compressed.dataUrl, compressed.mimeType);
         setAnalyzing(false);
         if (!res.ok && res.warning) {
           setWarningBanner(res.warning);
         }
         return;
       } catch {
-        // Fall through to sample capture fallback
+        setAnalyzing(false);
+        setWarningBanner('카메라 프레임을 처리하지 못했습니다. 다시 촬영해 주세요.');
+        return;
       }
     }
 
@@ -143,45 +131,30 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
       img.crossOrigin = 'anonymous';
       img.onload = async () => {
         try {
-          const compressed = compressSourceToJpeg512(
+          const compressed = compressSourceToJpeg768(
             img,
-            img.naturalWidth || 512,
-            img.naturalHeight || 512,
+            img.naturalWidth || 768,
+            img.naturalHeight || 768,
             'pet_bottle.jpg',
           );
-          const res = await onAnalyzeImage(compressed.dataUrl, compressed.mimeType, {
-            fileName: compressed.fileName,
-            avgR: compressed.avgR,
-            avgG: compressed.avgG,
-            avgB: compressed.avgB,
-            brightness: compressed.brightness,
-          });
+          const res = await onAnalyzeImage(compressed.dataUrl, compressed.mimeType);
           setAnalyzing(false);
           if (!res.ok && res.warning) {
             setWarningBanner(res.warning);
           }
         } catch {
-          const res = await onAnalyzeImage(VISUAL_ASSETS.pet_bottle, 'image/jpeg', {
-            fileName: 'pet_bottle.jpg',
-          });
           setAnalyzing(false);
-          if (!res.ok && res.warning) {
-            setWarningBanner(res.warning);
-          }
+          setWarningBanner('이미지 분석 중 오류가 발생했습니다. 다시 시도해 주세요.');
         }
       };
-      img.onerror = async () => {
-        const res = await onAnalyzeImage(VISUAL_ASSETS.pet_bottle, 'image/jpeg', {
-          fileName: 'pet_bottle.jpg',
-        });
+      img.onerror = () => {
         setAnalyzing(false);
-        if (!res.ok && res.warning) {
-          setWarningBanner(res.warning);
-        }
+        setWarningBanner('샘플 이미지를 불러오지 못했습니다. 앨범에서 사진을 선택해 주세요.');
       };
       img.src = VISUAL_ASSETS.pet_bottle;
     } catch {
       setAnalyzing(false);
+      setWarningBanner('이미지 분석을 시작하지 못했습니다.');
     }
   };
 
@@ -191,14 +164,8 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
     setWarningBanner('');
     setAnalyzing(true);
     try {
-      const compressed = await compressImageFileToJpeg512(file);
-      const res = await onAnalyzeImage(compressed.dataUrl, compressed.mimeType, {
-        fileName: compressed.fileName,
-        avgR: compressed.avgR,
-        avgG: compressed.avgG,
-        avgB: compressed.avgB,
-        brightness: compressed.brightness,
-      });
+      const compressed = await compressImageFileToJpeg768(file);
+      const res = await onAnalyzeImage(compressed.dataUrl, compressed.mimeType);
       setAnalyzing(false);
       if (!res.ok && res.warning) {
         setWarningBanner(res.warning);
@@ -212,12 +179,29 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
 
   const finishQuickQuestions = (reusable: boolean) => {
     setQReusable(reusable);
-    const mapByMaterial = {
+    const mapByMaterial: Record<
+      typeof qMaterial,
+      {
+        item_name: string;
+        materialCategory: MaterialCategory;
+        subMaterialDetail: string;
+        isRecyclable: boolean;
+        disposal_type: string;
+        fine_warning: string;
+        ecoTip: string;
+        steps: string[];
+      }
+    > = {
       pet: {
         item_name: qClean ? '투명 생수 페트병' : '오염된 페트병',
-        material_type: qClean ? '투명 페트병' : '일반쓰레기 (종량제봉투)',
+        materialCategory: qClean ? '플라스틱류' : '음식물 쓰레기 및 일반쓰레기',
+        subMaterialDetail: qClean
+          ? '투명 페트병 (무색 단일 PET · 전용 수거함)'
+          : '세척 불가 오염 용기 (일반쓰레기)',
+        isRecyclable: qClean,
         disposal_type: qClean ? '투명 페트병 전용 수거함' : '일반쓰레기 (종량제봉투)',
         fine_warning: '라벨을 제거하지 않거나 일반 플라스틱과 섞어 배출하면 과태료 10만 원 대상이 됩니다.',
+        ecoTip: '투명 페트병은 일반 플라스틱과 별도 수거해야 고품질 재생 원사로 재활용됩니다.',
         steps: [
           '내용물을 비우고 물로 내부를 깨끗이 헹구기',
           '비닐 라벨과 뚜껑 고리를 떼어 비닐류로 분리하기',
@@ -228,9 +212,14 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
       },
       plastic: {
         item_name: qClean ? '플라스틱 배달용기' : '기름 오염 배달용기',
-        material_type: qClean ? '플라스틱 (PP)' : '일반쓰레기 (종량제봉투)',
+        materialCategory: qClean ? '플라스틱류' : '음식물 쓰레기 및 일반쓰레기',
+        subMaterialDetail: qClean
+          ? '일반 플라스틱 (PP·PE · 일반 플라스틱함)'
+          : '기름·양념 오염 용기 (일반쓰레기)',
+        isRecyclable: qClean,
         disposal_type: qClean ? '일반 플라스틱류 수거함' : '일반쓰레기 (종량제봉투)',
         fine_warning: '기름이나 음식물이 묻은 채 재활용함에 넣으면 선별이 거부되며 과태료 10만 원 대상이 됩니다.',
+        ecoTip: '투명 페트병 함이 아닌 일반 플라스틱류 수거함에 깨끗이 씻어 배출해 주세요.',
         steps: [
           '주방세제로 기름때와 음식물 이물질을 씻어내기',
           '부착된 스티커나 비닐 덮개를 떼어내기',
@@ -241,9 +230,14 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
       },
       paper: {
         item_name: qClean ? '택배 종이박스' : '코팅 종이 · 영수증',
-        material_type: qClean ? '종이류' : '일반쓰레기 (종량제봉투)',
+        materialCategory: qClean ? '종이류' : '음식물 쓰레기 및 일반쓰레기',
+        subMaterialDetail: qClean
+          ? '골판지 · 일반 종이류 (테이프·송장 제거)'
+          : '코팅지 · 감열지 영수증 (일반쓰레기)',
+        isRecyclable: qClean,
         disposal_type: qClean ? '종이류 전용 수거함' : '일반쓰레기 (종량제봉투)',
         fine_warning: '비닐 코팅지·영수증을 종이에 섞으면 재활용 공정에 차질이 생겨 혼합 배출 대상이 됩니다.',
+        ecoTip: '박스 테이프와 송장 스티커를 꼭 떼고 납작하게 접어 배출하면 폐지 재활용률이 높아져요.',
         steps: [
           '송장 스티커와 비닐 테이프를 완전히 떼어내기',
           '물이나 기름에 오염된 부분만 잘라내기',
@@ -252,9 +246,12 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
       },
       can: {
         item_name: '알루미늄 음료 캔',
-        material_type: '캔류 (알루미늄·철)',
+        materialCategory: '금속·캔·유리병류',
+        subMaterialDetail: '알루미늄·철 캔류 (금속 캔 전용 배출)',
+        isRecyclable: true,
         disposal_type: '캔류 전용 수거함',
         fine_warning: '캔 내부에 담배꽁초 등 이물질을 넣으면 재활용 선별 거부 및 혼합 배출 과태료 대상입니다.',
+        ecoTip: '알루미늄 캔은 가볍게 헹궈 압착해 배출하면 새 캔으로 빠르게 재활용됩니다.',
         steps: [
           '내용물을 완전히 비우고 물로 가볍게 헹구기',
           '담배꽁초 등 이물질이 들어가지 않게 확인하기',
@@ -263,28 +260,39 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
       },
       electronics: {
         item_name: '소형 생활가전',
-        material_type: '소형가전',
+        materialCategory: '음식물 쓰레기 및 일반쓰레기',
+        subMaterialDetail: '소형가전 · 배터리 (동네 전용 수거함)',
+        isRecyclable: true,
         disposal_type: '동네 소형가전 전용 수거함',
         fine_warning: '배터리·소형가전을 종량제 봉투에 버리면 화재 위험 및 과태료 10만 원이 부과됩니다.',
+        ecoTip: '정상 작동하면 동네 마켓 나눔·알뜰판매를, 폐기 시에는 소형가전 전용 수거함을 이용해 주세요.',
         steps: [
           '전원 코드를 묶고 분리 가능한 배터리는 따로 분리하기',
           '수거함 지도에서 가장 가까운 스마트 수거함 찾기',
           '수거함 전용 투입구에 안전하게 넣기',
         ],
       },
-    }[qMaterial];
+    };
+
+    const selected = mapByMaterial[qMaterial];
 
     const result: ScanResult = {
       id: `quick-${Date.now()}`,
       imageUrl: qMaterial === 'electronics' ? VISUAL_ASSETS.airfryer : VISUAL_ASSETS.pet_bottle,
-      item_name: mapByMaterial.item_name,
-      material_type: mapByMaterial.material_type,
-      disposal_type: mapByMaterial.disposal_type,
+      item_name: selected.item_name,
+      material_type: selected.materialCategory,
+      materialCategory: selected.materialCategory,
+      subMaterialDetail: selected.subMaterialDetail,
+      isRecyclable: selected.isRecyclable,
+      disposal_type: selected.disposal_type,
       confidence: 95.0,
-      fine_warning: mapByMaterial.fine_warning,
-      steps: mapByMaterial.steps,
+      fine_warning: selected.fine_warning,
+      ecoTip: selected.ecoTip,
+      steps: selected.steps,
       reusable_suggestion: reusable,
       eco_weight_kg: qMaterial === 'electronics' ? 1.8 : 0.4,
+      estimated_value_krw: reusable ? (qMaterial === 'electronics' ? 5000 : 1000) : 0,
+      sharableSummary: reusable ? '상태가 양호해 이웃 나눔 또는 알뜰판매가 가능해요' : '올바른 분리배출로 자원 순환에 동참해요',
       created_at: new Date().toISOString(),
     };
     setShowQuickModal(false);
@@ -360,7 +368,7 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
               <div className="px-5 py-3.5 rounded-2xl bg-black/75 backdrop-blur-md border border-[#0A9E6E]/50 flex items-center gap-2.5">
                 <Loader2 className="w-5 h-5 text-[#22C55E] animate-spin" />
                 <span className="text-[13.5px] font-bold text-white">
-                  AI 비전 사물 판독 중...
+                  AI 비전 재질 정밀 판독 중...
                 </span>
               </div>
             )}
@@ -550,7 +558,17 @@ export const DisposalDetailScreen: React.FC<DisposalDetailScreenProps> = ({
   );
   const [sharedToast, setSharedToast] = useState(false);
 
+  useEffect(() => {
+    setCheckedSteps(scanResult.steps.map(() => false));
+  }, [scanResult.id, scanResult.steps]);
+
   const completedCount = checkedSteps.filter(Boolean).length;
+  const primaryCategory = scanResult.materialCategory || scanResult.material_type || '분리배출 품목';
+  const subDetail = scanResult.subMaterialDetail || scanResult.disposal_type;
+  const isRecyclable =
+    typeof scanResult.isRecyclable === 'boolean'
+      ? scanResult.isRecyclable
+      : !primaryCategory.includes('일반쓰레기');
 
   const toggleStep = (idx: number) => {
     setCheckedSteps((prev) => prev.map((val, i) => (i === idx ? !val : val)));
@@ -631,41 +649,63 @@ export const DisposalDetailScreen: React.FC<DisposalDetailScreenProps> = ({
 
         {/* Identified Item Card */}
         <div className="rounded-2xl bg-white border border-[#E5EBE7] p-4">
-          <div className="flex items-center justify-between gap-2 mb-1.5">
-            <span className="text-[11.5px] font-semibold text-[#5C6660]">판독된 품목</span>
-            {scanResult.material_type && (
+          <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
+            <div className="flex items-center gap-1.5 flex-wrap">
               <span
                 className={`px-2.5 py-0.5 rounded-full text-[11.5px] font-extrabold ${
-                  scanResult.material_type.includes('일반쓰레기')
+                  primaryCategory.includes('일반쓰레기') || !isRecyclable
                     ? 'bg-[#FEF2F2] text-[#C83E3B] border border-[#FADBD9]'
                     : 'bg-[#2D6A4F] text-white'
                 }`}
               >
-                {scanResult.material_type}
+                {primaryCategory}
               </span>
-            )}
+              <span
+                className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
+                  isRecyclable
+                    ? 'bg-[#EAF7F1] text-[#0A6E4E]'
+                    : 'bg-[#FFF7ED] text-[#C2410C] border border-[#FED7AA]'
+                }`}
+              >
+                {isRecyclable ? '♻️ 재활용 가능' : '🗑️ 일반·전용 배출'}
+              </span>
+            </div>
           </div>
-          <h2 className="text-[20px] font-extrabold text-[#141A17] mb-2.5">
+
+          <h2 className="text-[20px] font-extrabold text-[#141A17] mb-1.5">
             {scanResult.item_name}
           </h2>
+          <p className="text-[12.5px] font-semibold text-[#5C6660] mb-2.5">
+            세부 재질: {subDetail}
+          </p>
+
           <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#EAF7F1] text-[#0A6E4E] text-[12px] font-bold">
             <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-            <span>배출 방법: {scanResult.disposal_type}</span>
+            <span>배출 기준: {scanResult.disposal_type}</span>
           </div>
         </div>
 
-        {/* Fine Warning Card */}
+        {/* Eco Tip & Fine Warning Card */}
         <div className="rounded-2xl bg-[#FEF2F2] border border-[#FADBD9] p-4 flex items-start gap-2.5">
           <Scale className="w-5 h-5 text-[#C83E3B] shrink-0 mt-0.5" />
           <div>
             <div className="text-[13px] font-extrabold text-[#B3312E] mb-0.5">
-              우리 동네 기준 폐기물 과태료 주의
+              우리 동네 기준 배출 팁 · 과태료 주의
             </div>
             <p className="text-[12.5px] text-[#B3312E] leading-relaxed">
-              {scanResult.fine_warning}
+              {scanResult.ecoTip || scanResult.fine_warning}
             </p>
           </div>
         </div>
+
+        {scanResult.ecoTip && scanResult.fine_warning && scanResult.ecoTip !== scanResult.fine_warning && (
+          <div className="rounded-2xl bg-[#F4F8F6] border border-[#DCEAE3] p-3.5 flex items-start gap-2.5">
+            <Leaf className="w-4 h-4 text-[#2D6A4F] shrink-0 mt-0.5" />
+            <p className="text-[12px] text-[#2D4739] leading-relaxed font-medium">
+              {scanResult.fine_warning}
+            </p>
+          </div>
+        )}
 
         {/* Interactive 3-Step Checklist */}
         <div className="rounded-2xl bg-white border border-[#E5EBE7] p-4">
@@ -714,7 +754,8 @@ export const DisposalDetailScreen: React.FC<DisposalDetailScreenProps> = ({
             <HeartHandshake className="w-5 h-5 text-[#0A6E4E] shrink-0 mt-0.5" />
             <div>
               <p className="text-[13px] font-bold text-[#141A17] leading-relaxed">
-                잠깐! 아직 쓸 수 있는 상태인가요? 버리는 대신 이웃에게 나누고 쓰레기를 줄여보세요.
+                {scanResult.sharableSummary ||
+                  '잠깐! 아직 쓸 수 있는 상태인가요? 버리는 대신 이웃에게 나누고 쓰레기를 줄여보세요.'}
               </p>
               {typeof scanResult.estimated_value_krw === 'number' && scanResult.estimated_value_krw > 0 && (
                 <p className="text-[12px] font-extrabold text-[#0A6E4E] mt-1">
@@ -731,6 +772,11 @@ export const DisposalDetailScreen: React.FC<DisposalDetailScreenProps> = ({
             찍은 사진 그대로 동네 마켓에 10초 등록하기 →
           </button>
         </div>
+
+        {/* Local Regulation Disclaimer */}
+        <p className="text-[11px] text-[#6B756F] leading-relaxed text-center px-2 pt-1">
+          ※ 이 외에도 지역에 따라 추가적인 분리배출 기준이 있을 수 있으니, 거주 지역의 안내를 확인하는 것이 좋습니다.
+        </p>
       </div>
 
       {/* Bottom Sticky Actions */}

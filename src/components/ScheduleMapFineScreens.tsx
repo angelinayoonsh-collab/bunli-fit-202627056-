@@ -119,6 +119,16 @@ export const CalendarScreen: React.FC<CalendarScreenProps> = ({ profile, onNavig
       <TopSegmentedTabs active="calendar" onNavigate={onNavigate} />
 
       <div className="flex-1 overflow-y-auto no-scrollbar px-4 pb-[86px] space-y-4">
+        {/* Active Neighborhood Schedule Pill */}
+        <div className="pt-1 flex items-center justify-between">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#EAF7F1] border border-[#CFEADF] text-[11.5px] font-bold text-[#0A6E4E] truncate max-w-[260px]">
+            📍 {profile.district} 기준
+          </span>
+          <span className="text-[11px] font-semibold text-[#5C6660] shrink-0">
+            {profile.housingType}
+          </span>
+        </div>
+
         {/* Month Header */}
         <div className="flex items-center justify-between pt-2">
           <button
