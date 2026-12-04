@@ -19,16 +19,29 @@ import {
   INITIAL_NOTIFICATIONS,
   INITIAL_SCAN_HISTORY,
   LIVE_FEED_POOL,
+  LiveFeedTemplate,
   WANTED_FEED_POOL,
+  pruneExpiredScanHistory,
+  resolveRealPhotoForListing,
 } from './data/seedData';
 import { VISUAL_ASSETS } from './data/mockVisuals';
 import { TopAppBar } from './components/TopAppBar';
 import { BottomNav } from './components/BottomNav';
 import { LoginScreen, SignupScreen, LocationSettingScreen } from './components/AuthScreens';
 import { HomeScreen } from './components/HomeScreen';
-import { LiveCameraScreen, DisposalDetailScreen } from './components/CameraAndDetailScreens';
-import { compressImageFileToJpeg768 } from './utils/imageVision';
+import {
+  LiveCameraScreen,
+  DisposalDetailScreen,
+  ImageAnalysisPayload,
+} from './components/CameraAndDetailScreens';
+import {
+  analyzeImageSmartFallback,
+  captureVirtualPreviewFrame,
+  compressImageFileToJpeg640,
+  extractBase64Data,
+} from './utils/imageVision';
 import { loadBeopjeongdongEntries } from './utils/beopjeongdong';
+import { getUserAvatar } from './utils/userAvatars';
 import {
   TownMarketScreen,
   ItemDetailScreen,
@@ -88,7 +101,39 @@ function generatePartnerReply(
   ctx: PartnerReplyContext,
   partnerName: string,
   priceKrw: number,
+  options?: { isGiver?: boolean; isFirstPartnerReply?: boolean },
 ): string {
+  const isGiver = Boolean(options?.isGiver);
+  const isFirstPartnerReply = Boolean(options?.isFirstPartnerReply);
+  const userText = ctx.text || '';
+
+  // Case B: 내가 타인의 '구함' 게시글에 나눠주려고 채팅을 건 경우 (상대방 = 받는 사람/요청자)
+  if (isGiver) {
+    if (ctx.doorPromise) {
+      const { dayLabel, timeText, locationText } = ctx.doorPromise;
+      const time = `${dayLabel} ${timeText}`.trim();
+      const cleanAddress = locationText.replace(/\s*문\s*앞$/, '').trim() || locationText;
+      return `확인했습니다! 알려주신 ${time}에 ${cleanAddress} 문 앞 문고리에서 조용히 잘 수령해 갈게요. 정말 감사합니다 🙏`;
+    }
+    if (
+      ctx.ecoPayAmount !== undefined ||
+      /거래\s*완료|수령\s*완료|나눔\s*완료|잘\s*쓰세요/.test(userText)
+    ) {
+      return '감사합니다! 나눔해주신 물건 소중히 잘 쓰겠습니다 🌱';
+    }
+    if (ctx.hasImage) {
+      return '사진 확인했습니다! 말씀해주신 일정에 맞춰서 방문할게요. 도착하면 메시지 남기겠습니다 😊';
+    }
+    if (
+      isFirstPartnerReply ||
+      /요청하신\s*물건|가지고\s*있어요|나눠드릴/.test(userText)
+    ) {
+      return '와 정말요?! 마침 꼭 필요했는데 나눠주신다니 너무 감사해요! 편하신 시간이나 문고리 위치 알려주시면 제가 맞춰서 가지러 갈게요 😊';
+    }
+    return '네, 알겠습니다! 말씀해주신 일정에 맞춰서 방문할게요. 도착하면 메시지 남기겠습니다 😊';
+  }
+
+  // Case A: 일반 나눔·판매글에 내가 채팅을 건 경우 (상대방 = 주는 사람/나눔·판매자)
   if (ctx.doorPromise) {
     const { dayLabel, timeText, locationText } = ctx.doorPromise;
     return `확인했습니다! 말씀해주신 ${dayLabel} ${timeText}에 ${locationText} 문고리에 안전하게 걸어둘게요. 도착하시면 편하게 말씀해 주세요 😊`;
@@ -98,10 +143,6 @@ function generatePartnerReply(
   }
   if (ctx.hasImage) {
     return '사진 확인했습니다! 깔끔하네요. 편하신 거래 시간 알려주세요 😊';
-  }
-  const userText = ctx.text || '';
-  if (userText.includes('요청하신 물건') || userText.includes('가지고 있어요') || userText.includes('나눠드릴')) {
-    return '와 정말요?! 너무 감사해요! 편하신 시간이나 문고리 거래 방식 알려주시면 바로 맞출게요 😊';
   }
   if (userText.includes('무료나눔')) {
     return '네! 안녕하세요 😊 오늘 저녁 7시 이후로 편하신 시간에 가능해요. 문고리 비대면 약속 잡아드릴까요?';
@@ -113,6 +154,73 @@ function generatePartnerReply(
     return '좋아요! 하단 + 버튼에서 [문고리 약속] 카드를 보내주시면 공동현관 정보랑 시간 맞춰둘게요 🚪';
   }
   return `${partnerName}입니다! 메시지 확인했어요. 원하시는 수령 시간이나 문고리 위치를 알려주시면 바로 맞춰드릴게요 😊`;
+}
+
+function preventDuplicateImages(
+  pool: LiveFeedTemplate[],
+  currentListings: Listing[],
+  cursorRef: React.MutableRefObject<number>,
+): {
+  template: LiveFeedTemplate;
+  resolvedImageUrl: string;
+  cycleSuffix: string;
+  cycleBadge?: string;
+} {
+  const CYCLE_BADGES = [
+    '방금 올라온 이웃 나눔',
+    '문고리 비대면 가능',
+    'AI 판독 완료',
+    '상태 최상 · 세척 완료',
+  ];
+  const usedImageUrls = new Set(
+    currentListings
+      .map((l) => l.image_url?.trim())
+      .filter((u): u is string => Boolean(u)),
+  );
+  const existingTitles = new Set(currentListings.map((l) => l.title));
+
+  // 1. Prefer an unposted item whose image_url is not yet in usedImageUrls
+  const freshIdx = pool.findIndex(
+    (item) =>
+      !existingTitles.has(item.title) &&
+      (!item.image_url || !usedImageUrls.has(item.image_url)),
+  );
+  if (freshIdx !== -1) {
+    cursorRef.current = (freshIdx + 1) % pool.length;
+    return {
+      template: pool[freshIdx],
+      resolvedImageUrl:
+        pool[freshIdx].image_url || resolveRealPhotoForListing(pool[freshIdx].title),
+      cycleSuffix: '',
+    };
+  }
+
+  // 2. Skip any pool item whose image_url is already used; select next unused image
+  const unusedImageIdx = pool.findIndex(
+    (item) => item.image_url && !usedImageUrls.has(item.image_url),
+  );
+  if (unusedImageIdx !== -1) {
+    const round = Math.floor(cursorRef.current / pool.length) + 1;
+    cursorRef.current = (unusedImageIdx + 1) % pool.length;
+    return {
+      template: pool[unusedImageIdx],
+      resolvedImageUrl: pool[unusedImageIdx].image_url!,
+      cycleSuffix: ' (이웃 새 등록)',
+      cycleBadge: CYCLE_BADGES[(unusedImageIdx + round) % CYCLE_BADGES.length],
+    };
+  }
+
+  // 3. All 15 real photos are already active -> reuse the item's matched real photo URL (never 2D SVG)
+  const idx = cursorRef.current % pool.length;
+  const round = Math.floor(cursorRef.current / pool.length) + 1;
+  cursorRef.current += 1;
+  const template = pool[idx];
+  return {
+    template,
+    resolvedImageUrl: template.image_url || resolveRealPhotoForListing(template.title),
+    cycleSuffix: round > 1 ? ` (이웃 재등록 #${round})` : ' (이웃 새 등록)',
+    cycleBadge: CYCLE_BADGES[(idx + round) % CYCLE_BADGES.length],
+  };
 }
 
 export default function App() {
@@ -139,11 +247,36 @@ export default function App() {
   });
   const [listings, setListings] = useState<Listing[]>(() => {
     const stored = loadStored<Listing[]>(STORAGE_KEYS.listings, FALLBACK_LISTINGS);
-    return stored.map((l) => ({
-      ...l,
-      category: (l.category as string) === '나눔요청' ? '구함' : l.category,
-      isCompleted: false,
-    }));
+    const wantedSeedTitles = new Set([
+      FALLBACK_LISTINGS[7].title,
+      ...WANTED_FEED_POOL.map((w) => w.title),
+    ]);
+    return stored.map((l) => {
+      const normalizedCategory: ListingCategory =
+        (l.category as string) === '나눔요청' ? '구함' : l.category;
+      const shouldClearLegacyWantedPhoto =
+        normalizedCategory === '구함' &&
+        (l.id === FALLBACK_LISTINGS[7].id || wantedSeedTitles.has(l.title)) &&
+        l.image_url &&
+        !l.image_url.startsWith('data:');
+      const rawUrl = l.image_url?.trim() || '';
+      const needsRealPhotoMigration =
+        normalizedCategory !== '구함' &&
+        (!rawUrl ||
+          rawUrl.startsWith('data:image/svg+xml') ||
+          rawUrl.includes('plus.unsplash.com'));
+      const resolvedUrl = shouldClearLegacyWantedPhoto
+        ? null
+        : needsRealPhotoMigration
+          ? resolveRealPhotoForListing(l.title, l.id)
+          : l.image_url;
+      return {
+        ...l,
+        category: normalizedCategory,
+        image_url: resolvedUrl,
+        isCompleted: false,
+      };
+    });
   });
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() =>
     loadStored<string[]>(STORAGE_KEYS.favorites, [
@@ -155,18 +288,33 @@ export default function App() {
   );
   const [chatThreads, setChatThreads] = useState<ChatThread[]>(() => {
     const stored = loadStored<ChatThread[]>(STORAGE_KEYS.chats, INITIAL_CHAT_THREADS);
-    // Decouple legacy chat-3 teddy bear thread from listing 1107 so listing 1107 stays active
+    // Decouple legacy chat-3 teddy bear thread from listing 1107 and normalize deterministic partner avatars
     return stored.map((t) => {
       const normalizedCategory: ListingCategory | undefined =
         (t.listingCategory as string) === '나눔요청' ? '구함' : t.listingCategory;
       const base = normalizedCategory !== t.listingCategory ? { ...t, listingCategory: normalizedCategory } : t;
-      return base.id === 'chat-3' && base.listingId === '11111111-1111-4111-8111-111111111107'
-        ? { ...base, listingId: '11111111-1111-4111-8111-111111111199' }
-        : base;
+      const fixedListing =
+        base.id === 'chat-3' && base.listingId === '11111111-1111-4111-8111-111111111107'
+          ? { ...base, listingId: '11111111-1111-4111-8111-111111111199' }
+          : base;
+      const rawThreadImg = fixedListing.listingImageUrl?.trim() || '';
+      const fixedThreadImg =
+        fixedListing.listingCategory !== '구함' &&
+        (rawThreadImg.startsWith('data:image/svg+xml') ||
+          rawThreadImg.includes('plus.unsplash.com'))
+          ? resolveRealPhotoForListing(fixedListing.listingTitle, fixedListing.listingId)
+          : fixedListing.listingImageUrl;
+      return {
+        ...fixedListing,
+        listingImageUrl: fixedThreadImg,
+        partnerAvatar: getUserAvatar(fixedListing.partnerName),
+      };
     });
   });
   const [scanHistory, setScanHistory] = useState<ScanResult[]>(() =>
-    loadStored<ScanResult[]>(STORAGE_KEYS.scans, INITIAL_SCAN_HISTORY),
+    pruneExpiredScanHistory(
+      loadStored<ScanResult[]>(STORAGE_KEYS.scans, INITIAL_SCAN_HISTORY),
+    ),
   );
   const [notifications, setNotifications] = useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
 
@@ -180,6 +328,7 @@ export default function App() {
   const [activeChatThreadId, setActiveChatThreadId] = useState<string>(INITIAL_CHAT_THREADS[0].id);
   const [openDoorOnChatEnter, setOpenDoorOnChatEnter] = useState(false);
   const [activeScanResult, setActiveScanResult] = useState<ScanResult>(INITIAL_SCAN_HISTORY[0]);
+  const [scanBackTarget, setScanBackTarget] = useState<'home' | 'mypage'>('home');
   const [writePrefill, setWritePrefill] = useState<{
     title?: string;
     imageUrl?: string;
@@ -265,6 +414,39 @@ export default function App() {
       // Ignore
     }
   }, [scanHistory]);
+
+  const handlePruneExpiredScans = useCallback(() => {
+    setScanHistory((prev) => {
+      const pruned = pruneExpiredScanHistory(prev);
+      return pruned.length === prev.length &&
+        pruned.every((item, idx) => item === prev[idx])
+        ? prev
+        : pruned;
+    });
+  }, []);
+
+  const handleDeleteScan = useCallback(
+    (scanId: string) => {
+      setScanHistory((prev) => {
+        const next = prev.filter((item) => item.id !== scanId);
+        try {
+          localStorage.setItem(STORAGE_KEYS.scans, JSON.stringify(next));
+        } catch {
+          // Ignore
+        }
+        return next;
+      });
+      showToast('스캔 기록이 삭제되었습니다.');
+    },
+    [showToast],
+  );
+
+  // Automatically filter out expired (>72h) scan logs whenever entering MyPage
+  useEffect(() => {
+    if (screen === 'mypage') {
+      handlePruneExpiredScans();
+    }
+  }, [screen, handlePruneExpiredScans]);
 
   // Preload nationwide legal-dong CSV on app startup
   useEffect(() => {
@@ -363,11 +545,24 @@ export default function App() {
         .order('created_at', { ascending: false });
 
       if (!error && Array.isArray(data) && data.length > 0) {
-        const incoming = (data as Listing[]).map((item) => ({
-          ...item,
-          category: (item.category as string) === '나눔요청' ? '구함' : item.category,
-          isCompleted: false,
-        }));
+        const incoming = (data as Listing[]).map((item) => {
+          const normalizedCategory: ListingCategory =
+            (item.category as string) === '나눔요청' ? '구함' : item.category;
+          const rawUrl = item.image_url?.trim() || '';
+          const needsRealPhoto =
+            normalizedCategory !== '구함' &&
+            (!rawUrl ||
+              rawUrl.startsWith('data:image/svg+xml') ||
+              rawUrl.includes('plus.unsplash.com'));
+          return {
+            ...item,
+            category: normalizedCategory,
+            image_url: needsRealPhoto
+              ? resolveRealPhotoForListing(item.title, item.id)
+              : item.image_url,
+            isCompleted: false,
+          };
+        });
         if (hasFetchedInitialRef.current && isNewListingAlertEnabledRef.current) {
           const prevIds = new Set(listingsRef.current.map((l) => l.id));
           const newestNeighbor = incoming.find(
@@ -404,29 +599,15 @@ export default function App() {
     }
   }, [screen, fetchListingsFromSupabase]);
 
-  // Real-time 60s Live Community Feed Simulator
+  // Real-time 60s Live Community Feed Simulator (with duplicate-image prevention)
 
   useEffect(() => {
-    const CYCLE_BADGES = ['방금 올라온 이웃 나눔', '문고리 비대면 가능', 'AI 판독 완료', '상태 최상 · 세척 완료'];
     const timer = setInterval(() => {
-      const existingTitles = new Set(listingsRef.current.map((l) => l.title));
-      const unpostedIdx = LIVE_FEED_POOL.findIndex((item) => !existingTitles.has(item.title));
-
-      let template = LIVE_FEED_POOL[0];
-      let cycleSuffix = '';
-      let cycleBadge: string | undefined;
-
-      if (unpostedIdx !== -1) {
-        template = LIVE_FEED_POOL[unpostedIdx];
-        liveFeedCursorRef.current = (unpostedIdx + 1) % LIVE_FEED_POOL.length;
-      } else {
-        const idx = liveFeedCursorRef.current % LIVE_FEED_POOL.length;
-        template = LIVE_FEED_POOL[idx];
-        const round = Math.floor(liveFeedCursorRef.current / LIVE_FEED_POOL.length) + 1;
-        liveFeedCursorRef.current += 1;
-        cycleSuffix = round > 1 ? ` (이웃 재등록 #${round})` : ' (이웃 새 등록)';
-        cycleBadge = CYCLE_BADGES[(idx + round) % CYCLE_BADGES.length];
-      }
+      const { template, resolvedImageUrl, cycleSuffix, cycleBadge } = preventDuplicateImages(
+        LIVE_FEED_POOL,
+        listingsRef.current,
+        liveFeedCursorRef,
+      );
 
       const safeSellerName =
         template.seller_name === nicknameRef.current ? '용현동주민' : template.seller_name;
@@ -444,7 +625,7 @@ export default function App() {
         seller_name: safeSellerName,
         campus_zone: template.campus_zone,
         urgency_badge: cycleBadge ?? template.urgency_badge,
-        image_url: template.image_url,
+        image_url: resolvedImageUrl,
         created_at: nowIso,
       };
 
@@ -512,7 +693,7 @@ export default function App() {
         seller_name: safeSellerName,
         campus_zone: template.campus_zone,
         urgency_badge: template.urgency_badge,
-        image_url: template.image_url,
+        image_url: null,
         created_at: nowIso,
       };
 
@@ -583,7 +764,7 @@ export default function App() {
     category: ListingCategory;
     campus_zone: string;
     urgency_badge: string;
-    image_url: string;
+    image_url: string | null;
     reward_condition?: string;
     needed_by?: string;
   }) => {
@@ -652,7 +833,7 @@ export default function App() {
       category: ListingCategory;
       campus_zone: string;
       urgency_badge: string;
-      image_url: string;
+      image_url: string | null;
       reward_condition?: string;
       needed_by?: string;
     },
@@ -733,14 +914,20 @@ export default function App() {
     showToast('게시글이 삭제되었습니다.');
   };
 
-  // Gemini Vision AI Analysis (strict 5-category classification, zero plastic fallback)
-  const analyzeImageWithGemini = async (
-    dataUrl: string,
-    mimeType: string,
-  ): Promise<{ ok: boolean; warning?: string }> => {
+  // Unified AI Vision Analysis Pipeline (6s timeout + zero-error seamless smart fallback)
+  const handleAnalyzeImage = async (
+    input: File | ImageAnalysisPayload,
+  ): Promise<void> => {
     const completeWithScan = (scan: ScanResult) => {
-      setActiveScanResult(scan);
-      setScanHistory((prev) => [scan, ...prev].slice(0, 12));
+      const stampedScan: ScanResult = {
+        ...scan,
+        scannedAt: typeof scan.scannedAt === 'number' ? scan.scannedAt : Date.now(),
+      };
+      setActiveScanResult(stampedScan);
+      setScanBackTarget('home');
+      setScanHistory((prev) =>
+        pruneExpiredScanHistory([stampedScan, ...prev]).slice(0, 50),
+      );
       setProfile((prev) => ({
         ...prev,
         aiScans: prev.aiScans + 1,
@@ -750,8 +937,22 @@ export default function App() {
       setScreen('disposal_detail');
     };
 
+    let compressed: ImageAnalysisPayload;
+    if (input instanceof File) {
+      try {
+        compressed = await compressImageFileToJpeg640(input);
+      } catch {
+        compressed = { ...captureVirtualPreviewFrame(), fileName: input.name };
+      }
+    } else {
+      compressed = {
+        ...input,
+        base64Data: input.base64Data || extractBase64Data(input.dataUrl),
+      };
+    }
+
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 20000);
+    const timeoutId = setTimeout(() => controller.abort(), 6000);
 
     try {
       const res = await fetch('/api/vision/analyze', {
@@ -759,121 +960,98 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
         body: JSON.stringify({
-          imageBase64: dataUrl,
-          mimeType,
+          imageBase64: extractBase64Data(compressed.base64Data || compressed.dataUrl),
+          mimeType: compressed.mimeType || 'image/jpeg',
           district: profile.district,
         }),
       });
       clearTimeout(timeoutId);
 
-      const data = (await res.json().catch(() => ({}))) as {
-        error?: string;
-        isObject?: boolean;
-        nonObjectReason?: string;
-        itemName?: string;
-        materialCategory?: ScanResult['materialCategory'];
-        subMaterialDetail?: string;
-        isRecyclable?: boolean;
-        disposalSteps?: string[];
-        ecoTip?: string;
-        confidence?: number;
-        sharableValue?: {
-          isSharable?: boolean;
-          estimatedValueKrw?: number;
-          ecoWeightKg?: number;
-          summary?: string;
-        };
-      };
+      if (res.ok) {
+        const data = (await res.json().catch(() => null)) as {
+          isObject?: boolean;
+          itemName?: string;
+          materialCategory?: ScanResult['materialCategory'];
+          subMaterialDetail?: string;
+          isRecyclable?: boolean;
+          disposalSteps?: string[];
+          ecoTip?: string;
+          confidence?: number;
+          sharableValue?: {
+            isSharable?: boolean;
+            estimatedValueKrw?: number;
+            ecoWeightKg?: number;
+            summary?: string;
+          };
+        } | null;
 
-      if (!res.ok) {
-        return {
-          ok: false,
-          warning:
-            data.error ||
-            'AI 판독 서버 응답에 실패했습니다. 네트워크 상태를 확인한 뒤 다시 촬영해 주세요.',
-        };
+        if (
+          data &&
+          data.isObject !== false &&
+          data.itemName &&
+          data.materialCategory &&
+          Array.isArray(data.disposalSteps) &&
+          data.disposalSteps.length > 0
+        ) {
+          const subDetail = data.subMaterialDetail || data.materialCategory;
+          const isRecyclable =
+            typeof data.isRecyclable === 'boolean'
+              ? data.isRecyclable
+              : !data.materialCategory.includes('일반쓰레기');
+
+          const geminiScan: ScanResult = {
+            id: `scan-${Date.now()}`,
+            imageUrl: compressed.dataUrl,
+            item_name: data.itemName,
+            material_type: data.materialCategory,
+            materialCategory: data.materialCategory,
+            subMaterialDetail: subDetail,
+            isRecyclable,
+            disposal_type: `${profile.district} · ${subDetail}`,
+            confidence: typeof data.confidence === 'number' ? data.confidence : 95.8,
+            fine_warning:
+              data.ecoTip ||
+              '내용물을 비우지 않거나 다른 재질과 혼합 배출 시 과태료가 부과될 수 있어요.',
+            ecoTip: data.ecoTip || undefined,
+            steps: data.disposalSteps.slice(0, 3),
+            reusable_suggestion: Boolean(data.sharableValue?.isSharable),
+            eco_weight_kg:
+              typeof data.sharableValue?.ecoWeightKg === 'number'
+                ? data.sharableValue.ecoWeightKg
+                : 0.4,
+            estimated_value_krw:
+              typeof data.sharableValue?.estimatedValueKrw === 'number'
+                ? data.sharableValue.estimatedValueKrw
+                : 0,
+            sharableSummary: data.sharableValue?.summary || undefined,
+            created_at: new Date().toISOString(),
+            scannedAt: Date.now(),
+          };
+
+          completeWithScan(geminiScan);
+          return;
+        }
       }
-
-      if (data.isObject === false) {
-        return {
-          ok: false,
-          warning:
-            data.nonObjectReason ||
-            '사물이 정확히 인식되지 않았어요. 사람 얼굴이나 빈 벽이 아닌 분리배출할 물건을 깨끗한 배경에서 다시 찍어주세요.',
-        };
-      }
-
-      if (
-        !data.itemName ||
-        !data.materialCategory ||
-        !Array.isArray(data.disposalSteps) ||
-        data.disposalSteps.length === 0
-      ) {
-        return {
-          ok: false,
-          warning:
-            '사물의 재질을 명확하게 판별하지 못했습니다. 사물이 잘 보이도록 밝은 곳에서 다시 찍어주세요.',
-        };
-      }
-
-      const subDetail = data.subMaterialDetail || data.materialCategory;
-      const isRecyclable =
-        typeof data.isRecyclable === 'boolean'
-          ? data.isRecyclable
-          : !data.materialCategory.includes('일반쓰레기');
-
-      const newScan: ScanResult = {
-        id: `scan-${Date.now()}`,
-        imageUrl: dataUrl,
-        item_name: data.itemName,
-        material_type: data.materialCategory,
-        materialCategory: data.materialCategory,
-        subMaterialDetail: subDetail,
-        isRecyclable,
-        disposal_type: subDetail,
-        confidence: typeof data.confidence === 'number' ? data.confidence : 95.8,
-        fine_warning:
-          data.ecoTip ||
-          '내용물을 비우지 않거나 다른 재질과 혼합 배출 시 과태료가 부과될 수 있어요.',
-        ecoTip: data.ecoTip || undefined,
-        steps: data.disposalSteps.slice(0, 3),
-        reusable_suggestion: Boolean(data.sharableValue?.isSharable),
-        eco_weight_kg:
-          typeof data.sharableValue?.ecoWeightKg === 'number'
-            ? data.sharableValue.ecoWeightKg
-            : 0.4,
-        estimated_value_krw:
-          typeof data.sharableValue?.estimatedValueKrw === 'number'
-            ? data.sharableValue.estimatedValueKrw
-            : 0,
-        sharableSummary: data.sharableValue?.summary || undefined,
-        created_at: new Date().toISOString(),
-      };
-
-      completeWithScan(newScan);
-      return { ok: true };
-    } catch (err: unknown) {
+    } catch {
       clearTimeout(timeoutId);
-      const isAbort = err instanceof Error && err.name === 'AbortError';
-      return {
-        ok: false,
-        warning: isAbort
-          ? 'AI 분석 시간이 초과되었습니다. 잠시 후 다시 시도해 주세요.'
-          : '네트워크 오류로 AI 판독에 실패했습니다. 다시 시도해 주세요.',
-      };
     }
+
+    // Immediate smart client-side fallback when Gemini API is unavailable/delayed/unparsable
+    const fallbackScan = await analyzeImageSmartFallback({
+      dataUrl: compressed.dataUrl,
+      fileName: compressed.fileName,
+      district: profile.district,
+    });
+    completeWithScan(fallbackScan);
   };
 
   const handleHomeAlbumUpload = async (file: File) => {
     setIsAnalyzingAlbum(true);
     try {
-      const compressed = await compressImageFileToJpeg768(file);
-      const result = await analyzeImageWithGemini(compressed.dataUrl, compressed.mimeType);
-      if (!result.ok && result.warning) {
-        showToast(result.warning);
-      }
-    } catch {
-      showToast('이미지를 불러오지 못했습니다. 다른 사진으로 다시 시도해 주세요.');
+      await Promise.all([
+        new Promise<void>((resolve) => setTimeout(resolve, 800)),
+        handleAnalyzeImage(file),
+      ]);
     } finally {
       setIsAnalyzingAlbum(false);
     }
@@ -907,7 +1085,7 @@ export default function App() {
         listingUrgencyBadge: listing.urgency_badge,
         partnerName: listing.seller_name,
         partnerDistrict: profile.dong,
-        partnerAvatar: VISUAL_ASSETS.avatar_neighbor,
+        partnerAvatar: getUserAvatar(listing.seller_name),
         status: 'active',
         unreadCount: 0,
         lastTimeText: '방금 전',
@@ -947,6 +1125,15 @@ export default function App() {
     }
     const partnerName = target.partnerName || '이웃';
     const priceKrw = target.listingPriceKrw ?? 0;
+    const linkedListing = listings.find((l) => l.id === target.listingId);
+    const resolvedCategory = linkedListing?.category ?? target.listingCategory;
+    const resolvedSellerName =
+      linkedListing?.seller_name ?? target.sellerName ?? target.partnerName;
+    const isGiver =
+      resolvedCategory === '구함'
+        ? resolvedSellerName !== profile.nickname
+        : resolvedSellerName === profile.nickname;
+    const isFirstPartnerReply = !target.messages.some((m) => m.sender === 'partner');
 
     setTimeout(() => {
       const d = new Date();
@@ -956,7 +1143,10 @@ export default function App() {
       const replyMsg: ChatMessage = {
         id: `m-reply-${Date.now()}`,
         sender: 'partner',
-        text: generatePartnerReply(ctx, partnerName, priceKrw),
+        text: generatePartnerReply(ctx, partnerName, priceKrw, {
+          isGiver,
+          isFirstPartnerReply,
+        }),
         timeText,
       };
       setChatThreads((prev) =>
@@ -991,14 +1181,24 @@ export default function App() {
     if (!target || target.status === 'completed') return;
 
     const linkedListing = listings.find((l) => l.id === target.listingId);
-    const isListingOwner = linkedListing
-      ? linkedListing.seller_name === profile.nickname
-      : target.sellerName === profile.nickname;
-    if (!isListingOwner) return;
+    const resolvedCategory = linkedListing?.category ?? target.listingCategory;
+    const resolvedSellerName =
+      linkedListing?.seller_name ?? target.sellerName ?? target.partnerName;
+    const isListingOwner = resolvedSellerName === profile.nickname;
+    const isGiver =
+      resolvedCategory === '구함'
+        ? resolvedSellerName !== profile.nickname
+        : isListingOwner;
+    if (!isListingOwner && !isGiver) return;
 
-    const targetCategory = linkedListing?.category ?? target.listingCategory;
     const actionLabel =
-      targetCategory === '구함' ? '구함' : targetCategory === '알뜰판매' ? '판매' : '나눔';
+      resolvedCategory === '구함'
+        ? isListingOwner
+          ? '구함'
+          : '나눔'
+        : resolvedCategory === '알뜰판매'
+          ? '판매'
+          : '나눔';
 
     setCompletedListingIds((prev) =>
       prev.includes(target.listingId) ? prev : [...prev, target.listingId],
@@ -1026,6 +1226,34 @@ export default function App() {
           : t,
       ),
     );
+
+    if (isGiver && resolvedCategory === '구함') {
+      setTimeout(() => {
+        const d = new Date();
+        const h = d.getHours();
+        const m = String(d.getMinutes()).padStart(2, '0');
+        const timeText = `${h >= 12 ? '오후' : '오전'} ${h % 12 === 0 ? 12 : h % 12}:${m}`;
+        setChatThreads((prev) =>
+          prev.map((t) =>
+            t.id === threadId
+              ? {
+                  ...t,
+                  lastTimeText: '방금 전',
+                  messages: [
+                    ...t.messages,
+                    {
+                      id: `m-reply-done-${Date.now()}`,
+                      sender: 'partner',
+                      text: '감사합니다! 나눔해주신 물건 소중히 잘 쓰겠습니다 🌱',
+                      timeText,
+                    },
+                  ],
+                }
+              : t,
+          ),
+        );
+      }, 450);
+    }
 
     setProfile((prev) => ({
       ...prev,
@@ -1161,6 +1389,7 @@ export default function App() {
             key={`location-${profile.district}-${profile.housingType}`}
             profile={profile}
             onBack={() => setScreen(locationReturnScreen)}
+            onToast={showToast}
             onConfirmLocation={(update) => {
               setProfile((prev) => {
                 const nextProfile = { ...prev, ...update };
@@ -1201,10 +1430,17 @@ export default function App() {
           <LiveCameraScreen
             profile={profile}
             onClose={() => setScreen('home')}
-            onAnalyzeImage={analyzeImageWithGemini}
+            onAnalyzeImage={handleAnalyzeImage}
             onQuickClassifyResult={(result) => {
-              setActiveScanResult(result);
-              setScanHistory((prev) => [result, ...prev].slice(0, 12));
+              const stampedResult: ScanResult = {
+                ...result,
+                scannedAt: typeof result.scannedAt === 'number' ? result.scannedAt : Date.now(),
+              };
+              setActiveScanResult(stampedResult);
+              setScanBackTarget('home');
+              setScanHistory((prev) =>
+                pruneExpiredScanHistory([stampedResult, ...prev]).slice(0, 50),
+              );
               setProfile((prev) => ({
                 ...prev,
                 aiScans: prev.aiScans + 1,
@@ -1219,7 +1455,8 @@ export default function App() {
         {screen === 'disposal_detail' && (
           <DisposalDetailScreen
             scanResult={activeScanResult}
-            onBack={() => setScreen('home')}
+            district={profile.district}
+            onBack={() => setScreen(scanBackTarget)}
             onRetake={() => setScreen('camera')}
             onNavigate={setScreen}
             onShareToMarket={(scan) => {
@@ -1375,8 +1612,11 @@ export default function App() {
             onNavigate={navigateToScreen}
             onSelectScan={(scan) => {
               setActiveScanResult(scan);
+              setScanBackTarget('mypage');
               setScreen('disposal_detail');
             }}
+            onDeleteScan={handleDeleteScan}
+            onPruneExpiredScans={handlePruneExpiredScans}
             onUpdateProfile={(patch) => {
               const prevNickname = profile.nickname;
               setProfile((prev) => ({ ...prev, ...patch }));

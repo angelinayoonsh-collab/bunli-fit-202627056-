@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   ChevronRight,
   Check,
+  Clock,
   LogOut,
   Pencil,
   Trash2,
@@ -13,7 +15,12 @@ import {
 } from 'lucide-react';
 import { HousingType, Listing, ScanResult, ScreenId, UserProfile } from '../types';
 import { PROFILE_AVATAR_PRESETS, VISUAL_ASSETS } from '../data/mockVisuals';
-import { formatRelativeTime } from '../data/seedData';
+import {
+  SCAN_RETENTION_MS,
+  formatRelativeTime,
+  getScanTimestamp,
+  pruneExpiredScanHistory,
+} from '../data/seedData';
 import { ListingThumbnail } from './MarketScreens';
 import {
   BeopjeongdongEntry,
@@ -31,6 +38,8 @@ interface MyPageScreenProps {
   onToggleNewListingAlert: () => void;
   onNavigate: (screen: ScreenId) => void;
   onSelectScan: (scan: ScanResult) => void;
+  onDeleteScan: (scanId: string) => void;
+  onPruneExpiredScans: () => void;
   onUpdateProfile: (patch: Partial<UserProfile>) => void;
   onTogglePushReminder: () => void;
   onDeleteListing: (id: string) => Promise<void>;
@@ -45,6 +54,8 @@ export const MyPageScreen: React.FC<MyPageScreenProps> = ({
   onToggleNewListingAlert,
   onNavigate,
   onSelectScan,
+  onDeleteScan,
+  onPruneExpiredScans,
   onUpdateProfile,
   onTogglePushReminder,
   onDeleteListing,
@@ -52,6 +63,8 @@ export const MyPageScreen: React.FC<MyPageScreenProps> = ({
 }) => {
   const [showEditModal, setShowEditModal] = useState(false);
   const [showMyPostsModal, setShowMyPostsModal] = useState(false);
+  const [showAllScansModal, setShowAllScansModal] = useState(false);
+  const [pendingDeleteScan, setPendingDeleteScan] = useState<ScanResult | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   // Edit profile form state
@@ -70,6 +83,10 @@ export const MyPageScreen: React.FC<MyPageScreenProps> = ({
   const avatarFileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    onPruneExpiredScans();
+  }, [onPruneExpiredScans]);
+
+  useEffect(() => {
     if (!showEditModal || beopjeongdongList.length > 0) return;
     let mounted = true;
     loadBeopjeongdongEntries().then((entries) => {
@@ -81,6 +98,7 @@ export const MyPageScreen: React.FC<MyPageScreenProps> = ({
   }, [showEditModal, beopjeongdongList.length]);
 
   const myListings = listings.filter((l) => l.seller_name === profile.nickname);
+  const validScanLogs = pruneExpiredScanHistory(scanHistory);
 
   const handleAvatarUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -280,31 +298,50 @@ export const MyPageScreen: React.FC<MyPageScreenProps> = ({
 
         {/* Recent AI Camera Scan History */}
         <section>
-          <h3 className="text-[15.5px] font-extrabold text-[#141A17] mb-2.5">
-            최근 AI 카메라 스캔 기록
-          </h3>
-          <div className="grid grid-cols-3 gap-2.5">
-            {scanHistory.slice(0, 3).map((scan) => (
-              <button
-                key={scan.id}
-                type="button"
-                onClick={() => onSelectScan(scan)}
-                className="rounded-2xl bg-white border border-[#E5EBE7] overflow-hidden text-left hover:border-[#0A6E4E]/50 cursor-pointer"
-              >
-                <div className="h-[68px] bg-[#EEF2EF]">
-                  <img
-                    src={scan.imageUrl}
-                    alt={scan.item_name}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
-                </div>
-                <div className="px-2 py-2 text-[11.5px] font-bold text-[#141A17] truncate">
-                  {scan.item_name}
-                </div>
-              </button>
-            ))}
+          <div className="flex items-center justify-between mb-2.5">
+            <h3 className="text-[15.5px] font-extrabold text-[#141A17]">
+              최근 AI 카메라 스캔 기록
+            </h3>
+            <button
+              type="button"
+              onClick={() => {
+                onPruneExpiredScans();
+                setShowAllScansModal(true);
+              }}
+              className="inline-flex items-center gap-0.5 text-[12.5px] font-bold text-[#0A6E4E] hover:text-[#085C41] cursor-pointer"
+            >
+              <span>전체보기 ({validScanLogs.length})</span>
+              <ChevronRight className="w-3.5 h-3.5" />
+            </button>
           </div>
+          {validScanLogs.length === 0 ? (
+            <div className="rounded-2xl bg-white border border-[#E5EBE7] py-6 px-4 text-center text-[12.5px] text-[#6B756F]">
+              최근 3일 이내 AI 카메라로 스캔한 기록이 없어요.
+            </div>
+          ) : (
+            <div className="grid grid-cols-3 gap-2.5">
+              {validScanLogs.slice(0, 3).map((scan) => (
+                <button
+                  key={scan.id}
+                  type="button"
+                  onClick={() => onSelectScan(scan)}
+                  className="rounded-2xl bg-white border border-[#E5EBE7] overflow-hidden text-left hover:border-[#0A6E4E]/50 cursor-pointer"
+                >
+                  <div className="h-[68px] bg-[#EEF2EF]">
+                    <img
+                      src={scan.imageUrl}
+                      alt={scan.item_name}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  <div className="px-2 py-2 text-[11.5px] font-bold text-[#141A17] truncate">
+                    {scan.item_name}
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
         </section>
 
         {/* Menu List */}
@@ -642,6 +679,7 @@ export const MyPageScreen: React.FC<MyPageScreenProps> = ({
                   >
                     <div className="w-14 h-14 rounded-xl overflow-hidden shrink-0 bg-[#EEF2EF]">
                       <ListingThumbnail
+                        itemId={item.id}
                         imageUrl={item.image_url}
                         title={item.title}
                         category={item.category}
@@ -682,6 +720,177 @@ export const MyPageScreen: React.FC<MyPageScreenProps> = ({
                   </div>
                 ))
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* All AI Scan History Fullscreen View */}
+      {showAllScansModal && (
+        <div className="absolute inset-0 z-40 bg-[#F7F9F8] flex flex-col overflow-hidden">
+          <header className="pt-4 pb-3 px-4 bg-white border-b border-[#EEF2EF] flex items-center justify-between gap-2 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => setShowAllScansModal(false)}
+                aria-label="뒤로가기"
+                className="w-8 h-8 -ml-1 flex items-center justify-center text-[#141A17] cursor-pointer"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              <h2 className="text-[17px] font-extrabold text-[#141A17] truncate">
+                전체 AI 스캔 기록
+              </h2>
+            </div>
+            <span className="px-2.5 py-1 rounded-full bg-[#EAF7F1] text-[#0A6E4E] text-[11.5px] font-extrabold tabular-nums shrink-0">
+              {validScanLogs.length}건
+            </span>
+          </header>
+
+          <div className="flex-1 overflow-y-auto overscroll-y-contain no-scrollbar p-4 space-y-3 pb-8">
+            <div className="rounded-2xl bg-[#FDF4E3] border border-[#F3DFB8] px-3.5 py-2.5 flex items-start gap-2 text-[12px] font-semibold text-[#8A5311] leading-snug">
+              <Clock className="w-4 h-4 text-[#C57C18] shrink-0 mt-0.5" />
+              <span>
+                ※ 스캔 기록은 촬영 후 3일간 보관되며, 3일이 지나면 자동으로 삭제됩니다.
+              </span>
+            </div>
+
+            {validScanLogs.length === 0 ? (
+              <div className="rounded-3xl bg-white border border-[#E5EBE7] py-14 px-5 text-center space-y-3">
+                <div className="w-12 h-12 rounded-2xl bg-[#EAF7F1] text-[#0A6E4E] flex items-center justify-center mx-auto">
+                  <Camera className="w-6 h-6" />
+                </div>
+                <div className="space-y-1">
+                  <div className="text-[15px] font-extrabold text-[#141A17]">
+                    보관 중인 AI 스캔 기록이 없어요
+                  </div>
+                  <p className="text-[12.5px] text-[#6B756F] leading-relaxed">
+                    카메라로 사물을 스캔하면 3일간 이곳에서
+                    <br />
+                    배출 방법과 예상 나눔 가치를 다시 볼 수 있어요.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowAllScansModal(false);
+                    onNavigate('camera');
+                  }}
+                  className="inline-flex items-center justify-center px-4 h-10 rounded-xl bg-[#0A6E4E] hover:bg-[#085C41] text-white text-[13px] font-bold cursor-pointer"
+                >
+                  AI 스캔하러 가기
+                </button>
+              </div>
+            ) : (
+              validScanLogs.map((scan) => {
+                const now = Date.now();
+                const scannedTs = getScanTimestamp(scan);
+                const remainingMs = Math.max(0, SCAN_RETENTION_MS - (now - scannedTs));
+                const remainingDays = Math.max(1, Math.ceil(remainingMs / (24 * 60 * 60 * 1000)));
+                const relativeTime = formatRelativeTime(new Date(scannedTs).toISOString());
+
+                return (
+                  <div
+                    key={scan.id}
+                    className="rounded-2xl bg-white border border-[#E5EBE7] p-3 flex items-center gap-3 shadow-[0_1px_2px_rgba(0,0,0,0.02)] hover:border-[#0A6E4E]/45 transition-colors"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowAllScansModal(false);
+                        onSelectScan(scan);
+                      }}
+                      className="flex-1 min-w-0 flex items-center gap-3 text-left cursor-pointer"
+                    >
+                      <div className="w-[68px] h-[68px] rounded-xl overflow-hidden bg-[#EEF2EF] shrink-0 border border-[#E5EBE7]">
+                        <img
+                          src={scan.imageUrl}
+                          alt={scan.item_name}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                      <div className="flex-1 min-w-0 space-y-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="px-2 py-0.5 rounded-full bg-[#EAF7F1] text-[#0A6E4E] text-[10.5px] font-extrabold truncate max-w-[130px]">
+                            {scan.materialCategory || scan.material_type || '분리배출'}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full bg-[#F3F5F4] text-[#5C6660] text-[10.5px] font-bold tabular-nums">
+                            D-{remainingDays} 자동삭제
+                          </span>
+                        </div>
+                        <div className="text-[14px] font-extrabold text-[#141A17] truncate">
+                          {scan.item_name}
+                        </div>
+                        <div className="text-[11.5px] text-[#6B756F] truncate">
+                          {relativeTime} · {scan.disposal_type}
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setPendingDeleteScan(scan);
+                      }}
+                      aria-label={`${scan.item_name} 스캔 기록 삭제`}
+                      className="w-9 h-9 rounded-xl bg-[#FEF2F2] border border-[#FADBD9] text-[#C83E3B] hover:bg-[#FDE4E2] flex items-center justify-center shrink-0 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Custom Delete Scan Confirmation Modal */}
+      {pendingDeleteScan && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 px-5">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-scan-modal-title"
+            className="w-full max-w-[320px] rounded-3xl bg-white p-5 shadow-2xl space-y-4 text-center"
+          >
+            <div className="w-12 h-12 rounded-full bg-[#FEF2F2] text-[#C83E3B] flex items-center justify-center mx-auto">
+              <Trash2 className="w-5 h-5" />
+            </div>
+            <div className="space-y-1.5">
+              <h4
+                id="delete-scan-modal-title"
+                className="text-[16.5px] font-extrabold text-[#141A17]"
+              >
+                스캔 기록 삭제
+              </h4>
+              <p className="text-[13.5px] text-[#4D5751] leading-relaxed">
+                정말 스캔 목록을 삭제하시겠습니까?
+              </p>
+              <div className="text-[12px] font-semibold text-[#6B756F] truncate px-2">
+                {pendingDeleteScan.item_name}
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => setPendingDeleteScan(null)}
+                className="h-11 rounded-xl border border-[#DCE3DF] bg-white hover:bg-[#F7F9F8] text-[#4D5751] text-[14px] font-bold cursor-pointer"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteScan(pendingDeleteScan.id);
+                  setPendingDeleteScan(null);
+                }}
+                className="h-11 rounded-xl bg-[#C83E3B] hover:bg-[#B2322F] text-white text-[14px] font-bold cursor-pointer"
+              >
+                삭제하기
+              </button>
             </div>
           </div>
         </div>

@@ -36,7 +36,7 @@ export interface Listing {
   seller_name: string;
   campus_zone: string;
   urgency_badge: string;
-  image_url: string;
+  image_url: string | null;
   created_at: string;
   isCompleted?: boolean;
   reward_condition?: string;
@@ -81,6 +81,7 @@ export interface ScanResult {
   estimated_value_krw?: number;
   sharableSummary?: string;
   created_at: string;
+  scannedAt?: number;
 }
 
 export interface DoorPromiseData {
@@ -114,7 +115,7 @@ export interface ChatThread {
   listingId: string;
   listingTitle: string;
   listingPriceKrw: number;
-  listingImageUrl: string;
+  listingImageUrl: string | null;
   sellerName?: string;
   listingCategory?: ListingCategory;
   listingCampusZone?: string;

@@ -1,5 +1,7 @@
 import { ChatThread, Listing, NotificationItem, ScanResult } from '../types';
 import { VISUAL_ASSETS } from './mockVisuals';
+import { getUserAvatar } from '../utils/userAvatars';
+import stainlessLunchboxImg from '../assets/images/stainless_lunchbox_1796373027885.jpg';
 
 export const FALLBACK_LISTINGS: Listing[] = [
   {
@@ -96,7 +98,7 @@ export const FALLBACK_LISTINGS: Listing[] = [
     urgency_badge: '무료나눔 희망 · 이번 주 내로',
     reward_condition: '무료나눔 희망',
     needed_by: '이번 주 내로',
-    image_url: VISUAL_ASSETS.ikea_table,
+    image_url: null,
     created_at: new Date(Date.now() - 26 * 60 * 60 * 1000).toISOString(),
     isCompleted: false,
   },
@@ -130,10 +132,10 @@ export const LIVE_FEED_POOL: LiveFeedTemplate[] = [
     seller_name: '초록지킴이',
     campus_zone: '용현5동 주민센터 앞',
     urgency_badge: '문고리 비대면 가능',
-    image_url: 'https://images.unsplash.com/photo-1459411552884-841db9b3cc2a?auto=format&fit=crop&w=800&q=80',
+    image_url: 'https://images.unsplash.com/photo-1551893665-f843f600794e?auto=format&fit=crop&w=800&q=80',
   },
   {
-    title: '스테인리스 전기포트 (1.5L)',
+    title: '스테인리스 전기포트 1.5L',
     price_krw: 3000,
     category: '알뜰판매',
     seller_name: '햇살가득',
@@ -175,7 +177,7 @@ export const LIVE_FEED_POOL: LiveFeedTemplate[] = [
     seller_name: '깔끔이웃',
     campus_zone: '용현1·4동 수인분당선 인하대역 2번 출구',
     urgency_badge: '정상 작동 · 필터 교체',
-    image_url: 'https://plus.unsplash.com/premium_photo-1683141112334-d7d404f6e716?auto=format&fit=crop&w=800&q=80',
+    image_url: 'https://images.unsplash.com/photo-1558317374-067fb5f30001?auto=format&fit=crop&w=800&q=80',
   },
   {
     title: '에코백 & 린넨 파우치 3종 묶음',
@@ -202,7 +204,7 @@ export const LIVE_FEED_POOL: LiveFeedTemplate[] = [
     seller_name: '미니멀리스트',
     campus_zone: '용현동 힐스테이트 603동 앞',
     urgency_badge: '오늘 20:00 수거 전 급처',
-    image_url: 'https://images.unsplash.com/photo-1583847268964-b28dc8f51f92?auto=format&fit=crop&w=800&q=80',
+    image_url: 'https://images.unsplash.com/photo-1496660988113-291c5f308503?auto=format&fit=crop&w=800&q=80',
   },
   {
     title: '아로마 디퓨저 공병 & 우드 스틱 새제품',
@@ -213,7 +215,49 @@ export const LIVE_FEED_POOL: LiveFeedTemplate[] = [
     urgency_badge: '문고리 비대면 가능',
     image_url: 'https://images.unsplash.com/photo-1607006555489-eb09c4c195d5?auto=format&fit=crop&w=800&q=80',
   },
+  {
+    title: '북유럽 패턴 쿠션 커버 2장 세트',
+    price_krw: 2000,
+    category: '알뜰판매',
+    seller_name: '포근한홈',
+    campus_zone: '용현동 토지금고 시장 입구',
+    urgency_badge: '세탁 완료 · 새상품급',
+    image_url: 'https://images.unsplash.com/photo-1576909023157-8cfea9e53818?auto=format&fit=crop&w=800&q=80',
+  },
+  {
+    title: '스테인리스 런치박스 도시락통',
+    price_krw: 0,
+    category: '무료나눔',
+    seller_name: '제로도시락',
+    campus_zone: '인하대 후문 학생회관 앞',
+    urgency_badge: '미사용 · 세척 완료',
+    image_url: stainlessLunchboxImg,
+  },
+  {
+    title: '미니 블루투스 스피커',
+    price_krw: 6000,
+    category: '알뜰판매',
+    seller_name: '뮤직순환러',
+    campus_zone: '용현1·4동 인하대역 1번 출구',
+    urgency_badge: '정상 작동 · 충전선 포함',
+    image_url: 'https://images.unsplash.com/photo-1525004277915-9e455d05ca5d?auto=format&fit=crop&w=800&q=80',
+  },
 ];
+
+export function resolveRealPhotoForListing(title: string, id?: string): string {
+  const cleanTitle = title.replace(/\s*\(이웃\s*(?:새\s*등록|재등록\s*#\d+)\)\s*$/u, '').trim();
+  const matchedLive = LIVE_FEED_POOL.find(
+    (item) => item.title === cleanTitle || item.title === title,
+  );
+  if (matchedLive?.image_url) return matchedLive.image_url;
+
+  const matchedFallback = FALLBACK_LISTINGS.find(
+    (item) => item.title === cleanTitle || item.title === title || (id && item.id === id),
+  );
+  if (matchedFallback?.image_url) return matchedFallback.image_url;
+
+  return `https://picsum.photos/seed/${encodeURIComponent(id || cleanTitle || 'boonrifit')}/600/600`;
+}
 
 export const WANTED_FEED_POOL: LiveFeedTemplate[] = [
   {
@@ -225,7 +269,7 @@ export const WANTED_FEED_POOL: LiveFeedTemplate[] = [
     urgency_badge: '무료나눔 희망 · 이번 주 내로',
     reward_condition: '무료나눔 희망',
     needed_by: '이번 주 내로',
-    image_url: VISUAL_ASSETS.ikea_table,
+    image_url: null,
   },
   {
     title: '[구함] 안 쓰는 C타입 고속 충전기나 멀티탭 구합니다',
@@ -236,7 +280,7 @@ export const WANTED_FEED_POOL: LiveFeedTemplate[] = [
     urgency_badge: '소액 구매 가능 · 오늘 바로 필요',
     reward_condition: '소액 구매 가능',
     needed_by: '오늘 바로 필요',
-    image_url: 'https://images.unsplash.com/photo-1583863788434-e58a36330cf0?auto=format&fit=crop&w=800&q=80',
+    image_url: null,
   },
   {
     title: '[구함] 작은 다육이 화분이나 분갈이용 흙 남으신 분 계실까요?',
@@ -247,7 +291,7 @@ export const WANTED_FEED_POOL: LiveFeedTemplate[] = [
     urgency_badge: '무료나눔 희망 · 시간 상관없음',
     reward_condition: '무료나눔 희망',
     needed_by: '시간 상관없음',
-    image_url: VISUAL_ASSETS.succulent,
+    image_url: null,
   },
   {
     title: '[구함] 이사 박스(우체국 4~5호 크기) 3개 정도 구해요',
@@ -258,7 +302,7 @@ export const WANTED_FEED_POOL: LiveFeedTemplate[] = [
     urgency_badge: '무료나눔 희망 · 이번 주말까지',
     reward_condition: '무료나눔 희망',
     needed_by: '이번 주말까지',
-    image_url: 'https://images.unsplash.com/photo-1607166452427-7e4477079cb9?auto=format&fit=crop&w=800&q=80',
+    image_url: null,
   },
   {
     title: '[구함] 아이 그림책이나 동화책 나눔 구합니다',
@@ -269,7 +313,7 @@ export const WANTED_FEED_POOL: LiveFeedTemplate[] = [
     urgency_badge: '소액 구매 가능 · 시간 상관없음',
     reward_condition: '소액 구매 가능',
     needed_by: '시간 상관없음',
-    image_url: VISUAL_ASSETS.bookstand,
+    image_url: null,
   },
   {
     title: '[구함] 안 쓰시는 스텐 텀블러나 보온병 구해요',
@@ -280,7 +324,7 @@ export const WANTED_FEED_POOL: LiveFeedTemplate[] = [
     urgency_badge: '무료나눔 희망 · 이번 주 내로',
     reward_condition: '무료나눔 희망',
     needed_by: '이번 주 내로',
-    image_url: VISUAL_ASSETS.tumbler,
+    image_url: null,
   },
   {
     title: '[구함] 옷장 정리용 옷걸이 10~20개 정도 구합니다',
@@ -291,7 +335,7 @@ export const WANTED_FEED_POOL: LiveFeedTemplate[] = [
     urgency_badge: '무료나눔 희망 · 오늘 저녁 가능',
     reward_condition: '무료나눔 희망',
     needed_by: '오늘 저녁 가능',
-    image_url: VISUAL_ASSETS.basket,
+    image_url: null,
   },
   {
     title: '[구함] 원룸용 미니 스탠드 조명이나 무드등 구해요',
@@ -302,9 +346,31 @@ export const WANTED_FEED_POOL: LiveFeedTemplate[] = [
     urgency_badge: '소액 구매 가능 · 이번 주 내로',
     reward_condition: '소액 구매 가능',
     needed_by: '이번 주 내로',
-    image_url: 'https://images.unsplash.com/photo-1419640303358-44f0d27f48e7?auto=format&fit=crop&w=800&q=80',
+    image_url: null,
   },
 ];
+
+export const SCAN_RETENTION_MS = 3 * 24 * 60 * 60 * 1000;
+
+export function getScanTimestamp(scan: Pick<ScanResult, 'scannedAt' | 'created_at'>): number {
+  if (typeof scan.scannedAt === 'number' && Number.isFinite(scan.scannedAt) && scan.scannedAt > 0) {
+    return scan.scannedAt;
+  }
+  const parsed = Date.parse(scan.created_at);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : Date.now();
+}
+
+export function pruneExpiredScanHistory(
+  scans: ScanResult[],
+  now: number = Date.now(),
+): ScanResult[] {
+  return scans
+    .map((item) => {
+      const ts = getScanTimestamp(item);
+      return item.scannedAt === ts ? item : { ...item, scannedAt: ts };
+    })
+    .filter((item) => now - (item.scannedAt ?? now) < SCAN_RETENTION_MS);
+}
 
 export const INITIAL_SCAN_HISTORY: ScanResult[] = [
   {
@@ -329,6 +395,7 @@ export const INITIAL_SCAN_HISTORY: ScanResult[] = [
     estimated_value_krw: 0,
     sharableSummary: '깨끗하게 배출 시 약 0.2kg 플라스틱 자원 순환 효과',
     created_at: new Date(Date.now() - 40 * 60 * 1000).toISOString(),
+    scannedAt: Date.now() - 40 * 60 * 1000,
   },
   {
     id: 'scan-2',
@@ -352,6 +419,7 @@ export const INITIAL_SCAN_HISTORY: ScanResult[] = [
     estimated_value_krw: 3000,
     sharableSummary: '깨끗한 상태 기준 약 3,000원 상당 동네 나눔·알뜰판매 가능',
     created_at: new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString(),
+    scannedAt: Date.now() - 3 * 60 * 60 * 1000,
   },
   {
     id: 'scan-3',
@@ -375,6 +443,7 @@ export const INITIAL_SCAN_HISTORY: ScanResult[] = [
     estimated_value_krw: 8000,
     sharableSummary: '정상 작동 시 약 8,000원 상당 동네 순환 거래 추천',
     created_at: new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString(),
+    scannedAt: Date.now() - 24 * 60 * 60 * 1000,
   },
 ];
 
@@ -387,7 +456,7 @@ export const INITIAL_CHAT_THREADS: ChatThread[] = [
     listingImageUrl: VISUAL_ASSETS.ikea_table,
     partnerName: '용현동이웃',
     partnerDistrict: '용현1·4동',
-    partnerAvatar: VISUAL_ASSETS.avatar_neighbor,
+    partnerAvatar: getUserAvatar('용현동이웃'),
     status: 'active',
     unreadCount: 1,
     lastTimeText: '방금 전',
@@ -401,7 +470,7 @@ export const INITIAL_CHAT_THREADS: ChatThread[] = [
     listingImageUrl: VISUAL_ASSETS.airfryer,
     partnerName: '에코리사이클러',
     partnerDistrict: '용현2동',
-    partnerAvatar: VISUAL_ASSETS.avatar_cat,
+    partnerAvatar: getUserAvatar('에코리사이클러'),
     status: 'active',
     unreadCount: 0,
     lastTimeText: '2시간 전',
@@ -428,7 +497,7 @@ export const INITIAL_CHAT_THREADS: ChatThread[] = [
     listingImageUrl: VISUAL_ASSETS.teddy,
     partnerName: '초록지킴이',
     partnerDistrict: '용현5동',
-    partnerAvatar: VISUAL_ASSETS.avatar_tiger,
+    partnerAvatar: getUserAvatar('초록지킴이'),
     status: 'completed',
     unreadCount: 0,
     lastTimeText: '어제',

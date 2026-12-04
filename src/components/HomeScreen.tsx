@@ -167,7 +167,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               type="file"
               accept="image/*"
               onChange={handleAlbumChange}
-              className="hidden"
+              className="sr-only"
             />
             <button
               type="button"
@@ -253,6 +253,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 >
                   <div className="h-[110px] w-full bg-[#EFF3F1] overflow-hidden">
                     <ListingThumbnail
+                      itemId={item.id}
                       imageUrl={item.image_url}
                       title={item.title}
                       category={item.category}

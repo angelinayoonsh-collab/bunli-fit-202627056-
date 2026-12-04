@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Recycle,
   Camera,
@@ -20,7 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { HousingType, UserProfile } from '../types';
-import { KoreanDistrict } from '../data/districts';
+import { KOREAN_DISTRICTS, KoreanDistrict } from '../data/districts';
 import {
   BeopjeongdongEntry,
   getCachedBeopjeongdongEntries,
@@ -436,6 +436,7 @@ function renderHighlightedAddress(text: string, rawQuery: string): React.ReactNo
 interface LocationSettingScreenProps {
   profile: UserProfile;
   onBack: () => void;
+  onToast?: (message: string) => void;
   onConfirmLocation: (update: {
     district: string;
     gu: string;
@@ -449,6 +450,7 @@ interface LocationSettingScreenProps {
 export const LocationSettingScreen: React.FC<LocationSettingScreenProps> = ({
   profile,
   onBack,
+  onToast,
   onConfirmLocation,
 }) => {
   const currentLocation: KoreanDistrict = {
@@ -471,6 +473,7 @@ export const LocationSettingScreen: React.FC<LocationSettingScreenProps> = ({
   const [showConsentModal, setShowConsentModal] = useState(false);
   const [locating, setLocating] = useState(false);
   const [geoNotice, setGeoNotice] = useState('');
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setTempLocation({
@@ -550,10 +553,125 @@ export const LocationSettingScreen: React.FC<LocationSettingScreenProps> = ({
     })();
   };
 
+  const handleDisagreeConsent = () => {
+    setShowConsentModal(false);
+    setGeoNotice('');
+    setTimeout(() => {
+      searchInputRef.current?.focus();
+      searchInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 80);
+  };
+
+  const applyGeoFallback = () => {
+    const recommended = KOREAN_DISTRICTS[0] || currentLocation;
+    setTempLocation(recommended);
+    const fallbackMessage =
+      '기기 위치 권한이 꺼져 있어 기본 추천 지역으로 연결합니다. 직접 검색도 가능해요!';
+    setGeoNotice(fallbackMessage);
+    onToast?.(fallbackMessage);
+  };
+
+  const matchBeopjeongdongFromReverse = (
+    entries: BeopjeongdongEntry[],
+    sido: string,
+    gu: string,
+    dong: string,
+  ): BeopjeongdongEntry | null => {
+    if (entries.length === 0) return null;
+    const cleanDong = dong.replace(/[0-9·.]+(?=동$)/, '').trim();
+    const candidates = [
+      [gu, dong].filter(Boolean).join(' '),
+      dong,
+      cleanDong ? [gu, cleanDong].filter(Boolean).join(' ') : '',
+      cleanDong,
+      gu,
+      sido,
+    ].filter(Boolean);
+
+    for (const q of candidates) {
+      const hits = searchBeopjeongdong(entries, q, 5);
+      if (hits.length > 0) {
+        if (gu) {
+          const guMatch = hits.find((h) => h.sigungu.includes(gu.replace(/구$|시$|군$/, '')));
+          if (guMatch) return guMatch;
+        }
+        return hits[0];
+      }
+    }
+    return null;
+  };
+
+  const reverseGeocodeCrossDevice = async (
+    lat: number,
+    lon: number,
+  ): Promise<{ city: string; gu: string; dong: string; fullAddress: string } | null> => {
+    // 1. Try BigDataCloud client-side reverse geocode (works on Vercel static & all mobile browsers without CORS/key issues)
+    try {
+      const controller = new AbortController();
+      const tid = setTimeout(() => controller.abort(), 4000);
+      const bdcRes = await fetch(
+        `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lon)}&localityLanguage=ko`,
+        { signal: controller.signal },
+      );
+      clearTimeout(tid);
+      if (bdcRes.ok) {
+        const bdc = (await bdcRes.json()) as {
+          principalSubdivision?: string;
+          city?: string;
+          locality?: string;
+          localityInfo?: {
+            administrative?: Array<{ name?: string; order?: number }>;
+          };
+        };
+        const adminNames = (bdc.localityInfo?.administrative ?? [])
+          .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+          .map((item) => item.name?.trim() || '')
+          .filter(Boolean);
+
+        const city = bdc.principalSubdivision || adminNames[1] || '';
+        const gu =
+          adminNames.find((n) => /[시군구]$/.test(n) && n !== city) || bdc.city || '';
+        const dong =
+          adminNames.find((n) => /[동읍면리가]$/.test(n)) || bdc.locality || '';
+        const fullAddress = [city, gu, dong].filter(Boolean).join(' ');
+        if (fullAddress) {
+          return { city, gu: gu || city, dong: dong || gu || city, fullAddress };
+        }
+      }
+    } catch {
+      // Fall through to /api/geocode/reverse
+    }
+
+    // 2. Fallback to backend Nominatim proxy
+    try {
+      const res = await fetch(`/api/geocode/reverse?lat=${lat}&lon=${lon}`);
+      if (res.ok) {
+        const data = (await res.json()) as {
+          fullAddress: string;
+          city: string;
+          gu: string;
+          dong: string;
+        };
+        if (data.fullAddress) {
+          return {
+            city: data.city || '',
+            gu: data.gu || data.city || '',
+            dong: data.dong || data.gu || '',
+            fullAddress: data.fullAddress,
+          };
+        }
+      }
+    } catch {
+      // Handled by caller
+    }
+
+    return null;
+  };
+
   const runGeolocation = () => {
     setShowConsentModal(false);
     if (!navigator.geolocation) {
-      setGeoNotice('이 브라우저에서는 위치 기능을 지원하지 않습니다. 아래 검색창에서 동네를 검색해 주세요.');
+      applyGeoFallback();
       return;
     }
     setLocating(true);
@@ -562,37 +680,58 @@ export const LocationSettingScreen: React.FC<LocationSettingScreenProps> = ({
       async (pos) => {
         try {
           const { latitude, longitude } = pos.coords;
-          const res = await fetch(`/api/geocode/reverse?lat=${latitude}&lon=${longitude}`);
-          if (!res.ok) throw new Error('reverse geocode failed');
-          const data = (await res.json()) as {
-            fullAddress: string;
-            city: string;
-            gu: string;
-            dong: string;
-            lat: number;
-            lon: number;
-          };
-          const resolved: KoreanDistrict = {
-            fullName: data.fullAddress,
-            city: data.city,
-            gu: data.gu || data.city || '현재 구',
-            dong: data.dong || '현재 동네',
-            lat: data.lat,
-            lon: data.lon,
-          };
+          const entries =
+            beopjeongdongList.length > 0 ? beopjeongdongList : await loadBeopjeongdongEntries();
+          if (entries.length > 0 && beopjeongdongList.length === 0) {
+            setBeopjeongdongList(entries);
+          }
+
+          const geo = await reverseGeocodeCrossDevice(latitude, longitude);
+          if (!geo) {
+            applyGeoFallback();
+            return;
+          }
+
+          const matched = matchBeopjeongdongFromReverse(
+            entries,
+            geo.city,
+            geo.gu,
+            geo.dong,
+          );
+
+          const resolved: KoreanDistrict = matched
+            ? {
+                fullName: matched.fullAddress,
+                city: matched.sido,
+                gu: matched.sigungu,
+                dong: matched.dong,
+                lat: latitude,
+                lon: longitude,
+              }
+            : {
+                fullName: geo.fullAddress,
+                city: geo.city || '대한민국',
+                gu: geo.gu || geo.city || '현재 구',
+                dong: geo.dong || '현재 동네',
+                lat: latitude,
+                lon: longitude,
+              };
+
           setTempLocation(resolved);
-          setGeoNotice(`현재 위치(${data.fullAddress})가 선택되었어요. 아래 [이 동네로 설정하기] 버튼을 눌러 완료해 주세요.`);
+          setGeoNotice(
+            `현재 위치(${resolved.fullName})가 선택되었어요. 아래 [이 동네로 설정하기] 버튼을 눌러 완료해 주세요.`,
+          );
         } catch {
-          setGeoNotice('위치 좌표를 한국어 주소로 변환하는 중 오류가 발생했습니다. 검색창을 이용해 주세요.');
+          applyGeoFallback();
         } finally {
           setLocating(false);
         }
       },
       () => {
         setLocating(false);
-        setGeoNotice('위치 권한이 거부되었거나 신호를 찾을 수 없습니다. 아래에서 동네를 직접 검색해 주세요.');
+        applyGeoFallback();
       },
-      { enableHighAccuracy: true, timeout: 8000 },
+      { enableHighAccuracy: false, timeout: 6000, maximumAge: 60000 },
     );
   };
 
@@ -661,6 +800,7 @@ export const LocationSettingScreen: React.FC<LocationSettingScreenProps> = ({
           <div className="relative mb-2">
             <Search className="w-4 h-4 text-[#6B756F] absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
+              ref={searchInputRef}
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -799,7 +939,7 @@ export const LocationSettingScreen: React.FC<LocationSettingScreenProps> = ({
       {/* Location Permission Consent Modal */}
       {showConsentModal && (
         <div
-          onClick={() => setShowConsentModal(false)}
+          onClick={handleDisagreeConsent}
           className="absolute inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-5"
         >
           <div
@@ -810,25 +950,25 @@ export const LocationSettingScreen: React.FC<LocationSettingScreenProps> = ({
               <MapPin className="w-6 h-6" />
             </div>
             <h3 className="text-[17px] font-extrabold text-[#141A17] mb-1.5">
-              위치 정보 사용 동의
+              위치 정보 수집 및 이용 동의
             </h3>
             <p className="text-[13px] text-[#5C6660] leading-relaxed mb-5">
-              현재 계신 우리 동네 기준 분리배출 요일, 과태료 안내 및 반경 500m 내 스마트 수거함 위치를 찾기 위해 기기의 위치 권한을 사용합니다.
+              내 주변 나눔·판매 물품과 동네별 분리배출 기준을 안내하기 위해 현재 기기의 위치 정보를 사용합니다. 기기 설정에서 위치 서비스가 켜져 있어야 정확히 인식됩니다.
             </p>
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => setShowConsentModal(false)}
-                className="h-11 rounded-xl border border-[#DCE3DF] text-[#5C6660] font-bold text-[13.5px] cursor-pointer hover:bg-[#F6F8F7]"
+                onClick={handleDisagreeConsent}
+                className="h-11 px-2 rounded-xl border border-[#DCE3DF] text-[#5C6660] font-bold text-[12.5px] whitespace-nowrap cursor-pointer hover:bg-[#F6F8F7]"
               >
-                허용 안 함
+                비동의 (직접 검색)
               </button>
               <button
                 type="button"
                 onClick={runGeolocation}
-                className="h-11 rounded-xl bg-[#0A6E4E] text-white font-bold text-[13.5px] cursor-pointer hover:bg-[#085C41]"
+                className="h-11 px-2 rounded-xl bg-[#0A6E4E] text-white font-bold text-[12.5px] whitespace-nowrap cursor-pointer hover:bg-[#085C41]"
               >
-                위치 권한 허용
+                동의하고 내 위치 찾기
               </button>
             </div>
           </div>

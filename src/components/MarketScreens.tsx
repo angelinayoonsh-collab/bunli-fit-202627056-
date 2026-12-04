@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
   Search,
@@ -17,11 +17,13 @@ import {
 } from 'lucide-react';
 import { Listing, ListingCategory, ScreenId, UserProfile } from '../types';
 import { formatRelativeTime } from '../data/seedData';
-import { VISUAL_ASSETS } from '../data/mockVisuals';
 import { PullToRefreshBanner, usePullToRefresh } from './PullToRefresh';
+import { getUserAvatar } from '../utils/userAvatars';
+import { UserAvatarImg } from './UserAvatarImg';
 
 interface ListingThumbnailProps {
-  imageUrl?: string;
+  itemId?: string;
+  imageUrl?: string | null;
   title: string;
   category: ListingCategory;
   variant?: 'mini' | 'small' | 'card' | 'home' | 'hero';
@@ -29,122 +31,114 @@ interface ListingThumbnailProps {
 }
 
 export const ListingThumbnail: React.FC<ListingThumbnailProps> = ({
+  itemId,
   imageUrl,
   title,
   category,
   variant = 'card',
   className = '',
 }) => {
-  const hasImage = Boolean(imageUrl && imageUrl.trim().length > 0);
+  const [fallbackStage, setFallbackStage] = useState<0 | 1 | 2>(0);
 
-  if (hasImage) {
-    return (
-      <img
-        src={imageUrl}
-        alt={title}
-        referrerPolicy="no-referrer"
-        draggable={variant === 'mini' ? false : undefined}
-        className={`w-full h-full object-cover ${className}`}
-      />
-    );
-  }
+  useEffect(() => {
+    setFallbackStage(0);
+  }, [imageUrl, itemId, title, category]);
 
+  const trimmedUrl = imageUrl?.trim() || '';
   const isWanted = category === '구함';
+  const isInvalidOrSvgUrl =
+    !trimmedUrl ||
+    trimmedUrl.startsWith('data:image/svg+xml') ||
+    trimmedUrl.includes('plus.unsplash.com');
 
-  if (variant === 'mini') {
+  const seedKey = encodeURIComponent(itemId || title || 'boonrifit');
+  const fallbackPhoto1 = `https://picsum.photos/seed/${seedKey}/400/400`;
+  const fallbackPhoto2 = `https://picsum.photos/seed/boonrifit-${encodeURIComponent(title || 'item')}/400/400`;
+
+  // Preserve the lavender '🙋‍♂️ 구함 요청' card exclusively for '구함' items without a real photo
+  if (isWanted && (isInvalidOrSvgUrl || fallbackStage > 0)) {
+    if (variant === 'mini') {
+      return (
+        <div
+          aria-label="구함 요청"
+          className={`w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-[#EDE9FE] via-[#F3E8FF] to-[#E0E7FF] text-indigo-700 ${className}`}
+        >
+          <span className="text-[17px] leading-none">🙋‍♂️</span>
+        </div>
+      );
+    }
+
+    if (variant === 'small') {
+      return (
+        <div
+          className={`w-full h-full flex flex-col items-center justify-center gap-0.5 px-1 bg-gradient-to-br from-[#EDE9FE] via-[#F3E8FF] to-[#E0E7FF] text-indigo-700 border border-indigo-200/70 ${className}`}
+        >
+          <span className="text-[16px] leading-none">🙋‍♂️</span>
+          <span className="text-[9.5px] font-extrabold leading-none">구함 요청</span>
+        </div>
+      );
+    }
+
+    if (variant === 'hero') {
+      return (
+        <div
+          className={`w-full h-full flex flex-col items-center justify-center gap-2.5 px-6 text-center bg-gradient-to-br from-[#EDE9FE] via-[#F5F3FF] to-[#E0E7FF] ${className}`}
+        >
+          <div className="w-16 h-16 rounded-2xl flex items-center justify-center shadow-xs bg-white/95 border border-indigo-200 text-[30px]">
+            🙋‍♂️
+          </div>
+          <div className="space-y-0.5">
+            <div className="text-[15px] font-extrabold text-indigo-700">🙋‍♂️ 구함 요청</div>
+            <div className="text-[12px] font-medium text-[#5C6660]">
+              이웃이 찾고 있는 물건이에요 · 참고 사진 미첨부
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // 'card' (92x92) and 'home' (h-[110px])
     return (
       <div
-        aria-label={isWanted ? '구함 요청' : '사진 없음'}
-        className={`w-full h-full flex flex-col items-center justify-center ${
-          isWanted
-            ? 'bg-gradient-to-br from-indigo-50 via-[#F1F5FF] to-[#EAF7F1] text-indigo-700'
-            : 'bg-[#EAF7F1] text-[#0A6E4E]'
-        } ${className}`}
+        className={`w-full h-full flex flex-col items-center justify-center gap-1 px-2 text-center bg-gradient-to-br from-[#EDE9FE] via-[#F5F3FF] to-[#E0E7FF] text-indigo-700 ${className}`}
       >
-        <span className="text-[17px] leading-none">{isWanted ? '🙋‍♂️' : '🌱'}</span>
-      </div>
-    );
-  }
-
-  if (variant === 'small') {
-    return (
-      <div
-        className={`w-full h-full flex flex-col items-center justify-center gap-0.5 px-1 ${
-          isWanted
-            ? 'bg-gradient-to-br from-indigo-50 via-[#F1F5FF] to-[#EAF7F1] text-indigo-700 border border-indigo-100'
-            : 'bg-[#EAF7F1] text-[#0A6E4E]'
-        } ${className}`}
-      >
-        <span className="text-[16px] leading-none">{isWanted ? '🙋‍♂️' : '🌱'}</span>
-        <span className="text-[9.5px] font-extrabold leading-none">
-          {isWanted ? '구함 요청' : '사진 없음'}
+        <div
+          className={`${
+            variant === 'home' ? 'w-10 h-10 text-[20px]' : 'w-9 h-9 text-[18px]'
+          } rounded-xl bg-white/95 border border-indigo-200/80 flex items-center justify-center shadow-2xs`}
+        >
+          🙋‍♂️
+        </div>
+        <span
+          className={`${
+            variant === 'home' ? 'text-[11px]' : 'text-[10px]'
+          } font-extrabold leading-tight px-1.5 py-0.5 rounded-full bg-white/80 text-indigo-700 border border-indigo-200/70`}
+        >
+          🙋‍♂️ 구함 요청
         </span>
       </div>
     );
   }
 
-  if (variant === 'hero') {
-    return (
-      <div
-        className={`w-full h-full flex flex-col items-center justify-center gap-2.5 px-6 text-center ${
-          isWanted
-            ? 'bg-gradient-to-br from-indigo-50 via-[#F3F6FF] to-[#EAF7F1]'
-            : 'bg-gradient-to-br from-[#EAF7F1] to-[#F4F8F6]'
-        } ${className}`}
-      >
-        <div
-          className={`w-16 h-16 rounded-2xl flex items-center justify-center shadow-xs ${
-            isWanted
-              ? 'bg-white/90 border border-indigo-100 text-[30px]'
-              : 'bg-white/90 border border-[#CFEADF] text-[#0A6E4E]'
-          }`}
-        >
-          {isWanted ? '🙋‍♂️' : <Camera className="w-7 h-7" />}
-        </div>
-        <div className="space-y-0.5">
-          <div
-            className={`text-[15px] font-extrabold ${
-              isWanted ? 'text-indigo-700' : 'text-[#0A6E4E]'
-            }`}
-          >
-            {isWanted ? '🙋‍♂️ 구함 요청' : '등록된 사진이 없어요'}
-          </div>
-          <div className="text-[12px] font-medium text-[#5C6660]">
-            {isWanted
-              ? '이웃이 찾고 있는 물건이에요 · 참고 사진 미첨부'
-              : '물건 설명과 희망 거래 장소를 확인해 보세요'}
-          </div>
-        </div>
-      </div>
-    );
-  }
+  // All '무료나눔' and '알뜰판매' items (and '구함' with user photo) render 100% full-bleed real photos
+  const resolvedSrc =
+    fallbackStage === 0 && !isInvalidOrSvgUrl
+      ? trimmedUrl
+      : fallbackStage <= 1
+        ? fallbackPhoto1
+        : fallbackPhoto2;
 
-  // 'card' (92x92) and 'home' (h-[110px])
   return (
-    <div
-      className={`w-full h-full flex flex-col items-center justify-center gap-1 px-2 text-center ${
-        isWanted
-          ? 'bg-gradient-to-br from-indigo-50 via-[#F3F6FF] to-[#EAF7F1] text-indigo-700'
-          : 'bg-[#EAF7F1] text-[#0A6E4E]'
-      } ${className}`}
-    >
-      <div
-        className={`${
-          variant === 'home' ? 'w-10 h-10 text-[20px]' : 'w-9 h-9 text-[18px]'
-        } rounded-xl bg-white/90 border ${
-          isWanted ? 'border-indigo-100' : 'border-[#CFEADF]'
-        } flex items-center justify-center shadow-2xs`}
-      >
-        {isWanted ? '🙋‍♂️' : <Camera className="w-4 h-4 text-[#0A6E4E]" />}
-      </div>
-      <span
-        className={`${
-          variant === 'home' ? 'text-[11.5px]' : 'text-[10.5px]'
-        } font-extrabold leading-tight`}
-      >
-        {isWanted ? '🙋‍♂️ 구함 요청' : '사진 없음'}
-      </span>
-    </div>
+    <img
+      src={resolvedSrc}
+      alt={title}
+      referrerPolicy="no-referrer"
+      draggable={variant === 'mini' ? false : undefined}
+      onError={() =>
+        setFallbackStage((prev) => (prev < 2 ? ((prev + 1) as 0 | 1 | 2) : prev))
+      }
+      className={`w-full h-full object-cover ${className}`}
+    />
   );
 };
 
@@ -359,6 +353,7 @@ export const TownMarketScreen: React.FC<TownMarketScreenProps> = ({
               >
                 <div className="w-[92px] h-[92px] rounded-xl bg-[#EEF2EF] overflow-hidden shrink-0">
                   <ListingThumbnail
+                    itemId={item.id}
                     imageUrl={item.image_url}
                     title={item.title}
                     category={item.category}
@@ -453,8 +448,8 @@ export const ItemDetailScreen: React.FC<ItemDetailScreenProps> = ({
   const [deleting, setDeleting] = useState(false);
   const isMyPost = listing.seller_name === profile.nickname;
   const sellerAvatar = isMyPost
-    ? profile.avatarUrl || VISUAL_ASSETS.avatar_tree
-    : VISUAL_ASSETS.avatar_neighbor;
+    ? profile.avatarUrl || getUserAvatar(profile.nickname)
+    : getUserAvatar(listing.seller_name);
 
   const handleDeleteClick = async () => {
     if (deleting) return;
@@ -501,6 +496,7 @@ export const ItemDetailScreen: React.FC<ItemDetailScreenProps> = ({
       <div className="flex-1 overflow-y-auto no-scrollbar pb-6">
         <div className="relative h-[260px] bg-[#EEF2EF]">
           <ListingThumbnail
+            itemId={listing.id}
             imageUrl={listing.image_url}
             title={listing.title}
             category={listing.category}
@@ -574,10 +570,10 @@ export const ItemDetailScreen: React.FC<ItemDetailScreenProps> = ({
           {/* Seller Info */}
           <div className="rounded-2xl border border-[#E5EBE7] bg-white px-4 py-3.5 flex items-center justify-between">
             <div className="flex items-center gap-3">
-              <img
+              <UserAvatarImg
+                nickname={listing.seller_name}
                 src={sellerAvatar}
                 alt={listing.seller_name}
-                referrerPolicy="no-referrer"
                 className="w-11 h-11 rounded-full object-cover border border-[#E5EBE7]"
               />
               <div>
@@ -697,7 +693,7 @@ interface WriteListingScreenProps {
     category: ListingCategory;
     campus_zone: string;
     urgency_badge: string;
-    image_url: string;
+    image_url: string | null;
     reward_condition?: string;
     needed_by?: string;
   }) => Promise<void>;
@@ -709,7 +705,7 @@ interface WriteListingScreenProps {
       category: ListingCategory;
       campus_zone: string;
       urgency_badge: string;
-      image_url: string;
+      image_url: string | null;
       reward_condition?: string;
       needed_by?: string;
     },
@@ -820,7 +816,7 @@ export const WriteListingScreen: React.FC<WriteListingScreenProps> = ({
       campus_zone: campusZone.trim(),
       urgency_badge:
         category === '구함' ? `${cleanCondition} · ${cleanNeededBy}` : urgencyBadge,
-      image_url: imageUrl,
+      image_url: imageUrl.trim() ? imageUrl.trim() : null,
       ...(category === '구함'
         ? { reward_condition: cleanCondition, needed_by: cleanNeededBy }
         : {}),
@@ -1199,6 +1195,7 @@ export const FavoritesScreen: React.FC<FavoritesScreenProps> = ({
                 className="w-[84px] h-[84px] rounded-xl bg-[#EEF2EF] overflow-hidden shrink-0 cursor-pointer"
               >
                 <ListingThumbnail
+                  itemId={item.id}
                   imageUrl={item.image_url}
                   title={item.title}
                   category={item.category}

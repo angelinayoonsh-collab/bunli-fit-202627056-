@@ -14,23 +14,37 @@ import {
   Scale,
   HeartHandshake,
   Loader2,
-  AlertTriangle,
   Leaf,
 } from 'lucide-react';
 import { MaterialCategory, ScanResult, ScreenId, UserProfile } from '../types';
 import { VISUAL_ASSETS } from '../data/mockVisuals';
 import {
-  compressImageFileToJpeg768,
-  compressSourceToJpeg768,
+  captureVirtualPreviewFrame,
+  compressImageFileToJpeg640,
+  compressSourceToJpeg640,
 } from '../utils/imageVision';
+
+export interface ImageAnalysisPayload {
+  dataUrl: string;
+  base64Data: string;
+  mimeType: string;
+  fileName?: string;
+}
+
+type QuickMaterialKey =
+  | 'pet'
+  | 'plastic'
+  | 'paper'
+  | 'can'
+  | 'glass'
+  | 'vinyl'
+  | 'furniture'
+  | 'general';
 
 interface LiveCameraScreenProps {
   profile: UserProfile;
   onClose: () => void;
-  onAnalyzeImage: (
-    dataUrl: string,
-    mimeType: string,
-  ) => Promise<{ ok: boolean; warning?: string }>;
+  onAnalyzeImage: (payload: ImageAnalysisPayload) => Promise<void>;
   onQuickClassifyResult: (result: ScanResult) => void;
 }
 
@@ -43,17 +57,17 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const nativeCameraInputRef = useRef<HTMLInputElement>(null);
 
   const [cameraReady, setCameraReady] = useState(false);
-  const [cameraError, setCameraError] = useState('');
+  const [isVirtualPreview, setIsVirtualPreview] = useState(false);
   const [flashOn, setFlashOn] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
-  const [warningBanner, setWarningBanner] = useState('');
   const [showQuickModal, setShowQuickModal] = useState(false);
 
   // 3-step quick O/X modal state
   const [qStep, setQStep] = useState<1 | 2 | 3>(1);
-  const [qMaterial, setQMaterial] = useState<'pet' | 'plastic' | 'paper' | 'can' | 'electronics'>('pet');
+  const [qMaterial, setQMaterial] = useState<QuickMaterialKey>('pet');
   const [qClean, setQClean] = useState<boolean>(true);
   const [, setQReusable] = useState<boolean>(false);
 
@@ -63,7 +77,7 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
 
     async function initCamera() {
       if (!navigator.mediaDevices?.getUserMedia) {
-        setCameraError('이 환경에서는 실시간 카메라 대신 앨범 사진 불러오기를 사용할 수 있어요.');
+        if (active) setIsVirtualPreview(true);
         return;
       }
       try {
@@ -79,10 +93,12 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
           videoRef.current.srcObject = stream;
           await videoRef.current.play();
           setCameraReady(true);
+          setIsVirtualPreview(false);
         }
       } catch {
         if (active) {
-          setCameraError('카메라 권한이 없거나 장치를 찾을 수 없어요. 앨범에서 불러오기 또는 촬영 버튼을 눌러 샘플 분석을 체험해보세요.');
+          setCameraReady(false);
+          setIsVirtualPreview(true);
         }
       }
     }
@@ -97,90 +113,79 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
     };
   }, []);
 
+  const runWithScanAnimation = async (payload: ImageAnalysisPayload) => {
+    setAnalyzing(true);
+    try {
+      await Promise.all([
+        new Promise<void>((resolve) => setTimeout(resolve, 800)),
+        onAnalyzeImage(payload),
+      ]);
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
   const handleCapture = async () => {
     if (analyzing) return;
-    setWarningBanner('');
-
-    if (cameraReady && videoRef.current) {
-      const video = videoRef.current;
+    const video = videoRef.current;
+    if (
+      cameraReady &&
+      video &&
+      video.readyState >= 2 &&
+      video.videoWidth > 0 &&
+      video.videoHeight > 0
+    ) {
       try {
-        const compressed = compressSourceToJpeg768(
+        const compressed = compressSourceToJpeg640(
           video,
-          video.videoWidth || 768,
-          video.videoHeight || 576,
+          video.videoWidth,
+          video.videoHeight,
           'camera_capture.jpg',
         );
-        setAnalyzing(true);
-        const res = await onAnalyzeImage(compressed.dataUrl, compressed.mimeType);
-        setAnalyzing(false);
-        if (!res.ok && res.warning) {
-          setWarningBanner(res.warning);
-        }
+        await runWithScanAnimation(compressed);
         return;
       } catch {
-        setAnalyzing(false);
-        setWarningBanner('카메라 프레임을 처리하지 못했습니다. 다시 촬영해 주세요.');
+        const fallbackFrame = captureVirtualPreviewFrame();
+        await runWithScanAnimation(fallbackFrame);
         return;
       }
     }
 
-    // If camera stream isn't attached in sandbox, analyze a compressed sample photo
-    setAnalyzing(true);
-    try {
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.onload = async () => {
-        try {
-          const compressed = compressSourceToJpeg768(
-            img,
-            img.naturalWidth || 768,
-            img.naturalHeight || 768,
-            'pet_bottle.jpg',
-          );
-          const res = await onAnalyzeImage(compressed.dataUrl, compressed.mimeType);
-          setAnalyzing(false);
-          if (!res.ok && res.warning) {
-            setWarningBanner(res.warning);
-          }
-        } catch {
-          setAnalyzing(false);
-          setWarningBanner('이미지 분석 중 오류가 발생했습니다. 다시 시도해 주세요.');
-        }
-      };
-      img.onerror = () => {
-        setAnalyzing(false);
-        setWarningBanner('샘플 이미지를 불러오지 못했습니다. 앨범에서 사진을 선택해 주세요.');
-      };
-      img.src = VISUAL_ASSETS.pet_bottle;
-    } catch {
-      setAnalyzing(false);
-      setWarningBanner('이미지 분석을 시작하지 못했습니다.');
+    // Stream inactive / permission denied on mobile & tablet -> trigger native camera/album chooser synchronously
+    if (nativeCameraInputRef.current) {
+      nativeCameraInputRef.current.click();
+    } else {
+      const fallbackFrame = captureVirtualPreviewFrame();
+      await runWithScanAnimation(fallbackFrame);
     }
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    setWarningBanner('');
+    e.target.value = '';
+    if (!file || analyzing) return;
     setAnalyzing(true);
     try {
-      const compressed = await compressImageFileToJpeg768(file);
-      const res = await onAnalyzeImage(compressed.dataUrl, compressed.mimeType);
-      setAnalyzing(false);
-      if (!res.ok && res.warning) {
-        setWarningBanner(res.warning);
-      }
+      const compressed = await compressImageFileToJpeg640(file);
+      await Promise.all([
+        new Promise<void>((resolve) => setTimeout(resolve, 800)),
+        onAnalyzeImage(compressed),
+      ]);
     } catch {
+      const fallbackFrame = captureVirtualPreviewFrame();
+      await Promise.all([
+        new Promise<void>((resolve) => setTimeout(resolve, 800)),
+        onAnalyzeImage({ ...fallbackFrame, fileName: file.name }),
+      ]);
+    } finally {
       setAnalyzing(false);
-      setWarningBanner('이미지를 불러오지 못했습니다. 다른 사진으로 다시 시도해 주세요.');
     }
-    e.target.value = '';
   };
 
   const finishQuickQuestions = (reusable: boolean) => {
     setQReusable(reusable);
     const mapByMaterial: Record<
-      typeof qMaterial,
+      QuickMaterialKey,
       {
         item_name: string;
         materialCategory: MaterialCategory;
@@ -190,6 +195,9 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
         fine_warning: string;
         ecoTip: string;
         steps: string[];
+        ecoWeightKg: number;
+        valueKrw: number;
+        imageUrl: string;
       }
     > = {
       pet: {
@@ -199,7 +207,9 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
           ? '투명 페트병 (무색 단일 PET · 전용 수거함)'
           : '세척 불가 오염 용기 (일반쓰레기)',
         isRecyclable: qClean,
-        disposal_type: qClean ? '투명 페트병 전용 수거함' : '일반쓰레기 (종량제봉투)',
+        disposal_type: qClean
+          ? `${profile.district} 투명 페트병 전용 수거함`
+          : `${profile.district} 일반쓰레기 (종량제봉투)`,
         fine_warning: '라벨을 제거하지 않거나 일반 플라스틱과 섞어 배출하면 과태료 10만 원 대상이 됩니다.',
         ecoTip: '투명 페트병은 일반 플라스틱과 별도 수거해야 고품질 재생 원사로 재활용됩니다.',
         steps: [
@@ -209,6 +219,9 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
             ? '찌그러뜨려 뚜껑을 닫고 투명 페트병 전용 수거함에 배출하기'
             : '세척되지 않는 오염 용기는 종량제 봉투에 버리기',
         ],
+        ecoWeightKg: 0.3,
+        valueKrw: 0,
+        imageUrl: VISUAL_ASSETS.pet_bottle,
       },
       plastic: {
         item_name: qClean ? '플라스틱 배달용기' : '기름 오염 배달용기',
@@ -217,7 +230,9 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
           ? '일반 플라스틱 (PP·PE · 일반 플라스틱함)'
           : '기름·양념 오염 용기 (일반쓰레기)',
         isRecyclable: qClean,
-        disposal_type: qClean ? '일반 플라스틱류 수거함' : '일반쓰레기 (종량제봉투)',
+        disposal_type: qClean
+          ? `${profile.district} 일반 플라스틱류 수거함`
+          : `${profile.district} 일반쓰레기 (종량제봉투)`,
         fine_warning: '기름이나 음식물이 묻은 채 재활용함에 넣으면 선별이 거부되며 과태료 10만 원 대상이 됩니다.',
         ecoTip: '투명 페트병 함이 아닌 일반 플라스틱류 수거함에 깨끗이 씻어 배출해 주세요.',
         steps: [
@@ -227,6 +242,9 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
             ? '일반 플라스틱류 수거함에 깨끗이 배출하기'
             : '지워지지 않는 오염 용기는 종량제 봉투에 버리기',
         ],
+        ecoWeightKg: 0.4,
+        valueKrw: reusable ? 1000 : 0,
+        imageUrl: VISUAL_ASSETS.tumbler,
       },
       paper: {
         item_name: qClean ? '택배 종이박스' : '코팅 종이 · 영수증',
@@ -235,7 +253,9 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
           ? '골판지 · 일반 종이류 (테이프·송장 제거)'
           : '코팅지 · 감열지 영수증 (일반쓰레기)',
         isRecyclable: qClean,
-        disposal_type: qClean ? '종이류 전용 수거함' : '일반쓰레기 (종량제봉투)',
+        disposal_type: qClean
+          ? `${profile.district} 종이류 전용 수거함`
+          : `${profile.district} 일반쓰레기 (종량제봉투)`,
         fine_warning: '비닐 코팅지·영수증을 종이에 섞으면 재활용 공정에 차질이 생겨 혼합 배출 대상이 됩니다.',
         ecoTip: '박스 테이프와 송장 스티커를 꼭 떼고 납작하게 접어 배출하면 폐지 재활용률이 높아져요.',
         steps: [
@@ -243,13 +263,20 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
           '물이나 기름에 오염된 부분만 잘라내기',
           qClean ? '박스를 납작하게 펼쳐 종이류에 배출하기' : '코팅지·영수증은 종량제 봉투에 버리기',
         ],
+        ecoWeightKg: 0.8,
+        valueKrw: reusable ? 1000 : 0,
+        imageUrl: VISUAL_ASSETS.bookstand,
       },
       can: {
-        item_name: '알루미늄 음료 캔',
-        materialCategory: '금속·캔·유리병류',
-        subMaterialDetail: '알루미늄·철 캔류 (금속 캔 전용 배출)',
-        isRecyclable: true,
-        disposal_type: '캔류 전용 수거함',
+        item_name: qClean ? '알루미늄 음료 캔 · 고철류' : '이물질 오염 캔',
+        materialCategory: qClean ? '금속·캔·유리병류' : '음식물 쓰레기 및 일반쓰레기',
+        subMaterialDetail: qClean
+          ? '알루미늄·철 캔류 (금속 캔 전용 배출)'
+          : '오염 금속 용기 (세척 후 배출 권장)',
+        isRecyclable: qClean,
+        disposal_type: qClean
+          ? `${profile.district} 캔류 전용 수거함`
+          : `${profile.district} 세척 후 캔류함 / 일반쓰레기`,
         fine_warning: '캔 내부에 담배꽁초 등 이물질을 넣으면 재활용 선별 거부 및 혼합 배출 과태료 대상입니다.',
         ecoTip: '알루미늄 캔은 가볍게 헹궈 압착해 배출하면 새 캔으로 빠르게 재활용됩니다.',
         steps: [
@@ -257,20 +284,85 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
           '담배꽁초 등 이물질이 들어가지 않게 확인하기',
           '찌그러뜨려 캔류 전용 수거함에 분리 배출하기',
         ],
+        ecoWeightKg: 0.3,
+        valueKrw: 0,
+        imageUrl: VISUAL_ASSETS.tumbler,
       },
-      electronics: {
-        item_name: '소형 생활가전',
-        materialCategory: '음식물 쓰레기 및 일반쓰레기',
-        subMaterialDetail: '소형가전 · 배터리 (동네 전용 수거함)',
-        isRecyclable: true,
-        disposal_type: '동네 소형가전 전용 수거함',
-        fine_warning: '배터리·소형가전을 종량제 봉투에 버리면 화재 위험 및 과태료 10만 원이 부과됩니다.',
-        ecoTip: '정상 작동하면 동네 마켓 나눔·알뜰판매를, 폐기 시에는 소형가전 전용 수거함을 이용해 주세요.',
+      glass: {
+        item_name: qClean ? '음료 · 주류 유리병' : '깨진 유리 · 도자기류',
+        materialCategory: qClean ? '금속·캔·유리병류' : '음식물 쓰레기 및 일반쓰레기',
+        subMaterialDetail: qClean
+          ? '유리병류 (음료·소주·소스병 · 전용함)'
+          : '깨진 유리·도자기 (불연성 마대 / 일반쓰레기)',
+        isRecyclable: qClean,
+        disposal_type: qClean
+          ? `${profile.district} 유리병 전용 수거함`
+          : `${profile.district} 불연성 폐기물 마대 (신문지 포장)`,
+        fine_warning: '깨진 유리나 도자기·거울을 재활용함에 섞으면 수거 작업자 안전사고 위험이 큽니다.',
+        ecoTip: '소주·맥주병 빈용기 보증금 표시가 있다면 편의점·마트에서 보증금 환급도 가능해요.',
         steps: [
-          '전원 코드를 묶고 분리 가능한 배터리는 따로 분리하기',
-          '수거함 지도에서 가장 가까운 스마트 수거함 찾기',
-          '수거함 전용 투입구에 안전하게 넣기',
+          '병 안의 내용물을 비우고 물로 깨끗이 헹구기',
+          '금속·플라스틱 병뚜껑을 분리해 따로 배출하기',
+          qClean ? '깨지지 않게 유리병 전용 수거함에 넣기' : '신문지로 두껍게 감싸 종량제·불연성 마대에 버리기',
         ],
+        ecoWeightKg: 0.6,
+        valueKrw: reusable ? 1000 : 100,
+        imageUrl: VISUAL_ASSETS.pet_bottle,
+      },
+      vinyl: {
+        item_name: qClean ? '포장 비닐 · 에어캡(뽁뽁이)' : '음식물 오염 비닐봉지',
+        materialCategory: qClean ? '비닐류' : '음식물 쓰레기 및 일반쓰레기',
+        subMaterialDetail: qClean
+          ? '필름형 비닐 포장재 (비닐류 전용함)'
+          : '세척 불가 오염 비닐 (일반쓰레기)',
+        isRecyclable: qClean,
+        disposal_type: qClean
+          ? `${profile.district} 비닐류 전용 수거함`
+          : `${profile.district} 일반쓰레기 (종량제봉투)`,
+        fine_warning: '국물이나 기름이 묻은 비닐을 재활용함에 넣으면 선별 공정 전체가 오염됩니다.',
+        ecoTip: '투명 비닐봉투에 마른 과자봉지·에어캡·택배 비닐을 모아 한 번에 묶어 배출하면 편리해요.',
+        steps: [
+          '봉지 안쪽 부스러기와 물기를 털어내기',
+          '택배 비닐에 붙은 종이 송장과 테이프 제거하기',
+          qClean ? '바람에 날리지 않게 묶어 비닐류에 배출하기' : '오염이 심한 비닐은 종량제 봉투에 버리기',
+        ],
+        ecoWeightKg: 0.1,
+        valueKrw: 0,
+        imageUrl: VISUAL_ASSETS.basket,
+      },
+      furniture: {
+        item_name: '생활가구 · 소형가전 제품',
+        materialCategory: '음식물 쓰레기 및 일반쓰레기',
+        subMaterialDetail: '가구·대형폐기물·소형가전 (나눔 우선 · 전용함)',
+        isRecyclable: true,
+        disposal_type: `${profile.district} 소형가전 전용함 / 대형폐기물 신고`,
+        fine_warning: '배터리·소형가전을 종량제 봉투에 버리면 화재 위험 및 과태료 10만 원이 부과됩니다.',
+        ecoTip: '정상 작동하거나 쓸 수 있다면 폐기 수수료 없이 동네 순환 마켓에서 무료나눔·알뜰판매해 보세요.',
+        steps: [
+          '작동 상태와 외관을 확인해 이웃 나눔 가능 여부 점검하기',
+          '폐기 시 소형가전·폐건전지는 동네 전용 수거함 위치 확인하기',
+          '대형 가구·가전은 지자체 대형폐기물 신고 또는 무상 방문수거 이용하기',
+        ],
+        ecoWeightKg: 2.5,
+        valueKrw: reusable ? 8000 : 0,
+        imageUrl: VISUAL_ASSETS.ikea_table,
+      },
+      general: {
+        item_name: '복합재질 · 일반쓰레기',
+        materialCategory: '음식물 쓰레기 및 일반쓰레기',
+        subMaterialDetail: '재활용 불가 품목 (종량제 봉투 배출)',
+        isRecyclable: false,
+        disposal_type: `${profile.district} 일반 종량제 봉투`,
+        fine_warning: '칫솔·면도기·고무장갑·도자기·영수증 등 복합재질을 재활용함에 넣으면 과태료 대상이 될 수 있어요.',
+        ecoTip: '세척이 어렵거나 여러 재질이 섞여 분리되지 않는 물건은 종량제 봉투로 배출해 주세요.',
+        steps: [
+          '분리할 수 있는 깨끗한 박스·부품만 먼저 따로 빼두기',
+          '물기와 음식물 찌꺼기를 최대한 털어내기',
+          '규격 종량제 봉투에 담아 지정 시간에 배출하기',
+        ],
+        ecoWeightKg: 0.3,
+        valueKrw: 0,
+        imageUrl: VISUAL_ASSETS.basket,
       },
     };
 
@@ -278,21 +370,23 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
 
     const result: ScanResult = {
       id: `quick-${Date.now()}`,
-      imageUrl: qMaterial === 'electronics' ? VISUAL_ASSETS.airfryer : VISUAL_ASSETS.pet_bottle,
+      imageUrl: selected.imageUrl,
       item_name: selected.item_name,
       material_type: selected.materialCategory,
       materialCategory: selected.materialCategory,
       subMaterialDetail: selected.subMaterialDetail,
       isRecyclable: selected.isRecyclable,
       disposal_type: selected.disposal_type,
-      confidence: 95.0,
+      confidence: 95.4,
       fine_warning: selected.fine_warning,
       ecoTip: selected.ecoTip,
       steps: selected.steps,
       reusable_suggestion: reusable,
-      eco_weight_kg: qMaterial === 'electronics' ? 1.8 : 0.4,
-      estimated_value_krw: reusable ? (qMaterial === 'electronics' ? 5000 : 1000) : 0,
-      sharableSummary: reusable ? '상태가 양호해 이웃 나눔 또는 알뜰판매가 가능해요' : '올바른 분리배출로 자원 순환에 동참해요',
+      eco_weight_kg: selected.ecoWeightKg,
+      estimated_value_krw: selected.valueKrw,
+      sharableSummary: reusable
+        ? '상태가 양호해 이웃 나눔 또는 알뜰판매로 가치를 나눌 수 있어요'
+        : '올바른 분리배출로 우리 동네 자원 순환에 동참해요',
       created_at: new Date().toISOString(),
     };
     setShowQuickModal(false);
@@ -307,14 +401,14 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
         ref={videoRef}
         playsInline
         muted
-        className={`absolute inset-0 w-full h-full object-cover transition-opacity ${
+        className={`absolute inset-0 w-full h-full object-cover pointer-events-none transition-opacity ${
           cameraReady ? 'opacity-90' : 'opacity-0'
         } ${flashOn ? 'brightness-125' : ''}`}
       />
       <canvas ref={canvasRef} className="hidden" />
 
       {/* Top Controls */}
-      <header className="relative z-20 px-4 pt-4 flex items-center justify-between gap-2">
+      <header className="relative z-30 px-4 pt-4 flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={onClose}
@@ -340,23 +434,23 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
         </button>
       </header>
 
-      {/* Non-object / Error Warning Banner */}
-      {(warningBanner || cameraError) && (
-        <div className="relative z-20 mx-4 mt-3 px-3.5 py-2.5 rounded-2xl bg-[#FEF2F2] border border-[#F5B8B5] text-[#B3312E] flex items-start gap-2 shadow-md">
-          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
-          <p className="text-[12px] font-bold leading-snug">
-            {warningBanner || cameraError}
+      {/* Calm Virtual Viewfinder Preview Note (no red error alert!) */}
+      {isVirtualPreview && !cameraReady && (
+        <div className="relative z-20 mx-4 mt-3 px-3.5 py-2 rounded-2xl bg-white/12 backdrop-blur-sm border border-white/15 text-white/95 flex items-center justify-center gap-2 pointer-events-none">
+          <Sparkles className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
+          <p className="text-[11.5px] font-semibold leading-snug text-center">
+            셔터로 카메라 촬영하거나 앨범에서 사진을 불러와 바로 AI 판독을 시작하세요
           </p>
         </div>
       )}
 
-      {/* Center Guide Frame */}
-      <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-6 py-4 gap-3">
-        <div className="bg-black/50 backdrop-blur-sm text-white/90 text-[11px] px-3 py-1 rounded-full text-center">
-          ⚠️ 배경이 복잡하면 인식이 지연되거나 오류가 날 수 있어요
+      {/* Center Guide Frame (pointer-events-none so bottom controls are never intercepted) */}
+      <div className="relative z-10 flex-1 flex flex-col items-center justify-center px-6 py-4 gap-3 pointer-events-none">
+        <div className="bg-black/45 backdrop-blur-sm text-white/90 text-[11px] px-3 py-1 rounded-full text-center">
+          사물을 프레임 중앙에 맞춰 촬영하거나 앨범에서 선택해 주세요
         </div>
 
-        <div className="w-full h-[360px] rounded-[28px] border border-white/20 bg-white/[0.04] relative flex flex-col justify-between p-5">
+        <div className="w-full h-[360px] rounded-[28px] border border-white/20 bg-white/[0.04] relative flex flex-col justify-between p-5 pointer-events-none">
           {/* 4 Emerald Corner Brackets */}
           <span className="absolute top-4 left-4 w-7 h-7 border-t-[4px] border-l-[4px] border-[#0A9E6E] rounded-tl-xl" />
           <span className="absolute top-4 right-4 w-7 h-7 border-t-[4px] border-r-[4px] border-[#0A9E6E] rounded-tr-xl" />
@@ -364,14 +458,39 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
           <span className="absolute bottom-4 right-4 w-7 h-7 border-b-[4px] border-r-[4px] border-[#0A9E6E] rounded-br-xl" />
 
           <div className="flex-1 flex items-center justify-center">
-            {analyzing && (
+            {analyzing ? (
               <div className="px-5 py-3.5 rounded-2xl bg-black/75 backdrop-blur-md border border-[#0A9E6E]/50 flex items-center gap-2.5">
                 <Loader2 className="w-5 h-5 text-[#22C55E] animate-spin" />
                 <span className="text-[13.5px] font-bold text-white">
                   AI 비전 재질 정밀 판독 중...
                 </span>
               </div>
-            )}
+            ) : isVirtualPreview && !cameraReady ? (
+              <div className="flex flex-col items-center text-center gap-2.5 px-4 pointer-events-auto">
+                <div className="w-14 h-14 rounded-2xl bg-white/10 border border-white/20 flex items-center justify-center">
+                  <Camera className="w-7 h-7 text-[#34D399]" />
+                </div>
+                <p className="text-[13px] font-bold text-white/90">
+                  아래 셔터나 앨범 버튼을 눌러 사진을 선택하세요
+                </p>
+                <div className="flex items-center gap-2 flex-wrap justify-center">
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    className="px-3.5 py-1.5 rounded-full bg-[#0A6E4E] hover:bg-[#085C41] text-white text-[12px] font-bold cursor-pointer transition-colors"
+                  >
+                    앨범에서 사진 선택
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => runWithScanAnimation(captureVirtualPreviewFrame())}
+                    className="px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-[12px] font-bold cursor-pointer transition-colors"
+                  >
+                    샘플로 바로 체험
+                  </button>
+                </div>
+              </div>
+            ) : null}
           </div>
 
           <div className="mx-auto px-4 py-2 rounded-full bg-black/45 backdrop-blur-sm text-[12.5px] font-semibold text-white/95 text-center">
@@ -380,19 +499,27 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
         </div>
       </div>
 
-      {/* Bottom Camera Controls */}
-      <footer className="relative z-20 px-6 pb-8 pt-2 flex items-center justify-between">
+      {/* Bottom Camera Controls (z-50 pointer-events-auto + sr-only inputs for mobile Safari/Chrome) */}
+      <footer className="relative z-50 pointer-events-auto px-6 pb-8 pt-2 flex items-center justify-between">
         <input
           ref={fileInputRef}
           type="file"
           accept="image/*"
           onChange={handleFileUpload}
-          className="hidden"
+          className="sr-only"
+        />
+        <input
+          ref={nativeCameraInputRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          onChange={handleFileUpload}
+          className="sr-only"
         />
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
-          className="flex flex-col items-center gap-1.5 cursor-pointer group"
+          className="flex flex-col items-center gap-1.5 cursor-pointer group touch-manipulation"
         >
           <div className="w-12 h-12 rounded-full bg-white/15 group-hover:bg-white/25 flex items-center justify-center">
             <ImageIcon className="w-5 h-5 text-white" />
@@ -407,7 +534,7 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
           onClick={handleCapture}
           disabled={analyzing}
           aria-label="사진 촬영 및 AI 판독"
-          className="w-[74px] h-[74px] rounded-full border-[4px] border-white/60 p-1 flex items-center justify-center cursor-pointer active:scale-95 transition-transform"
+          className="w-[74px] h-[74px] rounded-full border-[4px] border-white/60 p-1 flex items-center justify-center cursor-pointer active:scale-95 transition-transform touch-manipulation"
         >
           <div className="w-full h-full rounded-full bg-[#0A6E4E] flex items-center justify-center">
             <Camera className="w-7 h-7 text-white" />
@@ -454,22 +581,25 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
                 <h3 className="text-[17px] font-extrabold mb-3">
                   1단계. 버리려는 물건의 주된 재질이 무엇인가요?
                 </h3>
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-2 gap-2">
                   {[
                     { id: 'pet', label: '💧 투명 생수 페트병' },
-                    { id: 'plastic', label: '🍱 배달용기·플라스틱' },
+                    { id: 'plastic', label: '🍱 플라스틱·배달용기' },
                     { id: 'paper', label: '📦 종이·택배박스' },
-                    { id: 'can', label: '🥫 알루미늄 캔' },
-                    { id: 'electronics', label: '🔋 건전지·소형가전' },
+                    { id: 'can', label: '🥫 캔·고철류' },
+                    { id: 'glass', label: '🍾 유리병' },
+                    { id: 'vinyl', label: '🛍️ 비닐·에어캡' },
+                    { id: 'furniture', label: '🪑 가구·소형가전' },
+                    { id: 'general', label: '🗑️ 일반쓰레기' },
                   ].map((opt) => (
                     <button
                       key={opt.id}
                       type="button"
                       onClick={() => {
-                        setQMaterial(opt.id as typeof qMaterial);
+                        setQMaterial(opt.id as QuickMaterialKey);
                         setQStep(2);
                       }}
-                      className="h-12 px-3 rounded-2xl border border-[#DCE3DF] bg-[#F7F9F8] hover:border-[#0A6E4E] hover:bg-[#EAF7F1] font-bold text-[13px] text-left cursor-pointer"
+                      className="h-11 px-3 rounded-2xl border border-[#DCE3DF] bg-[#F7F9F8] hover:border-[#0A6E4E] hover:bg-[#EAF7F1] font-bold text-[12.5px] text-left cursor-pointer transition-colors"
                     >
                       {opt.label}
                     </button>
@@ -540,6 +670,7 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
 
 interface DisposalDetailScreenProps {
   scanResult: ScanResult;
+  district?: string;
   onBack: () => void;
   onRetake: () => void;
   onNavigate: (screen: ScreenId) => void;
@@ -548,6 +679,7 @@ interface DisposalDetailScreenProps {
 
 export const DisposalDetailScreen: React.FC<DisposalDetailScreenProps> = ({
   scanResult,
+  district,
   onBack,
   onRetake,
   onNavigate,
@@ -636,12 +768,14 @@ export const DisposalDetailScreen: React.FC<DisposalDetailScreenProps> = ({
               다시 찍기
             </button>
           </div>
-          <div className="px-4 py-3 flex items-center justify-between">
-            <div className="flex items-center gap-1.5 text-[12.5px] font-bold text-[#0A6E4E]">
-              <Sparkles className="w-4 h-4" />
-              <span>AI 분석 완료 · 우리 동네 기준 연동</span>
+          <div className="px-4 py-3 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-[12px] font-bold text-[#0A6E4E] min-w-0">
+              <Sparkles className="w-4 h-4 shrink-0" />
+              <span className="truncate">
+                AI 분석 완료 · {district ? `${district} 기준` : '우리 동네 기준'}
+              </span>
             </div>
-            <span className="px-2.5 py-1 rounded-full bg-[#EAF7F1] text-[#0A6E4E] text-[12px] font-extrabold tabular-nums">
+            <span className="px-2.5 py-1 rounded-full bg-[#EAF7F1] text-[#0A6E4E] text-[12px] font-extrabold tabular-nums shrink-0">
               신뢰도 {scanResult.confidence.toFixed(1)}%
             </span>
           </div>

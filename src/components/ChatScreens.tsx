@@ -30,6 +30,8 @@ import {
   UserProfile,
 } from '../types';
 import { ListingThumbnail } from './MarketScreens';
+import { getUserAvatar } from '../utils/userAvatars';
+import { UserAvatarImg } from './UserAvatarImg';
 
 interface ChatListScreenProps {
   threads: ChatThread[];
@@ -210,11 +212,10 @@ const SwipeableChatRow: React.FC<SwipeableChatRowProps> = ({
           dragOffset === null ? 'transition-transform duration-200 ease-out' : ''
         }`}
       >
-        <img
-          src={thread.partnerAvatar}
+        <UserAvatarImg
+          nickname={thread.partnerName}
+          src={getUserAvatar(thread.partnerName)}
           alt={thread.partnerName}
-          referrerPolicy="no-referrer"
-          draggable={false}
           className="w-12 h-12 rounded-full object-cover border border-[#E5EBE7] shrink-0"
         />
 
@@ -243,6 +244,7 @@ const SwipeableChatRow: React.FC<SwipeableChatRowProps> = ({
 
         <div className="w-12 h-12 rounded-xl overflow-hidden border border-[#E5EBE7] shrink-0">
           <ListingThumbnail
+            itemId={thread.listingId}
             imageUrl={thread.listingImageUrl}
             title={thread.listingTitle}
             category={thread.listingCategory ?? (thread.listingPriceKrw > 0 ? '알뜰판매' : '무료나눔')}
@@ -521,11 +523,17 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
   onCompleteShare,
 }) => {
   const isThreadCompleted = thread.status === 'completed' || isListingCompleted;
-  const isListingOwner = listing
-    ? listing.seller_name === profile.nickname
-    : thread.sellerName === profile.nickname;
+  const resolvedCategory = listing?.category ?? thread.listingCategory;
+  const resolvedSellerName =
+    listing?.seller_name ?? thread.sellerName ?? thread.partnerName;
+  const isListingOwner = resolvedSellerName === profile.nickname;
+  const isGiver =
+    resolvedCategory === '구함'
+      ? resolvedSellerName !== profile.nickname
+      : isListingOwner;
+  const isReceiver = !isGiver;
   const isPaidSale =
-    (listing?.category ?? thread.listingCategory) === '알뜰판매' ||
+    resolvedCategory === '알뜰판매' ||
     (!listing && !thread.listingCategory && thread.listingPriceKrw > 0);
   const [inputText, setInputText] = useState('');
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -696,6 +704,7 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-11 h-11 rounded-xl overflow-hidden border border-[#E5EBE7] shrink-0">
               <ListingThumbnail
+                itemId={thread.listingId}
                 imageUrl={thread.listingImageUrl}
                 title={thread.listingTitle}
                 category={
@@ -724,12 +733,12 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
           <ChevronRight className="w-4 h-4 text-[#8B9590] shrink-0" />
         </button>
 
-        {isListingOwner ? (
+        {isListingOwner || isGiver ? (
           isThreadCompleted ? (
             <span className="px-3 py-1.5 rounded-full bg-[#F2F4F3] text-[#6B756F] border border-[#DCE3DF] text-[12px] font-bold whitespace-nowrap shrink-0">
               {isPaidSale
                 ? '판매 완료됨'
-                : (listing?.category ?? thread.listingCategory) === '구함'
+                : resolvedCategory === '구함' && isListingOwner
                   ? '구함 완료됨'
                   : '나눔 완료됨'}
             </span>
@@ -743,7 +752,7 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
               <span>
                 {isPaidSale
                   ? '판매 완료'
-                  : (listing?.category ?? thread.listingCategory) === '구함'
+                  : resolvedCategory === '구함' && isListingOwner
                     ? '구함 완료'
                     : '나눔 완료'}
               </span>
@@ -751,7 +760,7 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
           )
         ) : isThreadCompleted ? (
           <span className="px-3 py-1.5 rounded-full bg-[#F2F4F3] text-[#6B756F] border border-[#DCE3DF] text-[12px] font-bold whitespace-nowrap shrink-0">
-            {(listing?.category ?? thread.listingCategory) === '구함' ? '구함 완료됨' : '나눔 완료됨'}
+            {resolvedCategory === '구함' ? '구함 완료됨' : '나눔 완료됨'}
           </span>
         ) : null}
       </div>
@@ -766,7 +775,9 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
             <p className="text-[13.5px] text-[#5C6660] leading-relaxed font-medium">
               아래 의향 칩을 누르거나 메시지를 보내
               <br />
-              이웃과 나눔 대화를 시작해 보세요.
+              {isGiver
+                ? '요청하신 이웃에게 나눔 대화를 시작해 보세요.'
+                : '이웃과 나눔 대화를 시작해 보세요.'}
             </p>
           </div>
         ) : (
@@ -796,10 +807,10 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
                   className={`flex items-end gap-2 ${isMe ? 'justify-end' : 'justify-start'}`}
                 >
                   {!isMe && (
-                    <img
-                      src={thread.partnerAvatar}
+                    <UserAvatarImg
+                      nickname={thread.partnerName}
+                      src={getUserAvatar(thread.partnerName)}
                       alt={thread.partnerName}
-                      referrerPolicy="no-referrer"
                       className="w-8 h-8 rounded-full object-cover border border-[#E5EBE7] shrink-0"
                     />
                   )}
@@ -877,10 +888,10 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
                   )}
 
                   {isMe && (
-                    <img
+                    <UserAvatarImg
+                      nickname={profile.nickname}
                       src={profile.avatarUrl}
                       alt={profile.nickname}
-                      referrerPolicy="no-referrer"
                       className="w-7 h-7 rounded-full object-cover border border-[#DCE3DF] shrink-0"
                     />
                   )}
@@ -892,14 +903,17 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
         )}
       </div>
 
-      {/* Quick Intent Chips (shown only when active and drawer closed) */}
+      {/* Quick Intent Chips (role-branched: isGiver vs isReceiver) */}
       {!drawerOpen && !isThreadCompleted && (
-        <div className="bg-white border-t border-[#EEF2EF] px-3 py-2 flex items-center gap-2 overflow-x-auto no-scrollbar shrink-0">
-          {((listing?.category ?? thread.listingCategory) === '구함'
+        <div
+          data-role={isGiver ? 'giver' : 'receiver'}
+          className="bg-white border-t border-[#EEF2EF] px-3 py-2 flex items-center gap-2 overflow-x-auto no-scrollbar shrink-0"
+        >
+          {(isGiver && !isReceiver
             ? [
                 '🤝 요청하신 물건 제가 가지고 있어요!',
-                '🚪 문고리 비대면 거래 원해요',
-                '📍 희망 거래 장소 조율해요',
+                '🚪 우리 집 문고리에 걸어둘게요',
+                '⏰ 오늘 저녁 비대면 전달 가능해요',
               ]
             : [
                 '👋 무료나눔 받고 싶어요',
@@ -1031,8 +1045,8 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
             <div className="w-14 h-14 rounded-full bg-[#065C41] text-white ring-4 ring-[#DCF1E7] flex items-center justify-center">
               <DoorClosed className="w-6 h-6" />
             </div>
-            <span className="text-[12px] font-extrabold text-[#0A6E4E] whitespace-nowrap">
-              문고리 약속
+            <span className="text-[11.5px] font-extrabold text-[#0A6E4E] whitespace-nowrap">
+              {isGiver ? '문고리 전달 약속' : '문고리 약속'}
             </span>
           </button>
 
@@ -1054,9 +1068,9 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
         <div className="absolute inset-0 z-40 bg-black/50 backdrop-blur-[1px] flex items-end justify-center">
           <div className="w-full bg-white rounded-t-3xl p-5 shadow-2xl max-h-[90%] overflow-y-auto no-scrollbar">
             <div className="w-10 h-1 bg-[#DCE3DF] rounded-full mx-auto mb-3.5" />
-            <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center justify-between mb-3">
               <h3 className="text-[18px] font-extrabold text-[#141A17]">
-                🚪 문고리 비대면 나눔 약속
+                {isGiver ? '🚪 문고리 전달 약속 보내기' : '🚪 문고리 비대면 나눔 약속'}
               </h3>
               <button
                 type="button"
@@ -1066,6 +1080,18 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
                 <X className="w-5 h-5" />
               </button>
             </div>
+
+            <p
+              className={`text-[12.5px] rounded-xl px-3.5 py-2.5 mb-4 leading-relaxed ${
+                isGiver
+                  ? 'bg-[#EAF7F1] border border-[#CFEADF] text-[#0A6E4E] font-semibold'
+                  : 'bg-[#F5F7F6] border border-[#E5EBE7] text-[#5C6660]'
+              }`}
+            >
+              {isGiver
+                ? '이웃이 찾아갈 수 있도록 내가 물건을 걸어둘 문고리 위치와 시간을 설정해 주세요'
+                : '이웃과 비대면으로 수령할 날짜·시간과 문고리 위치를 설정해 주세요.'}
+            </p>
 
             <div className="space-y-4">
               {/* Date & Time */}
@@ -1103,7 +1129,7 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
               {/* Location */}
               <div>
                 <label className="block text-[12.5px] font-bold text-[#141A17] mb-1.5">
-                  약속 장소 (문고리 위치)
+                  {isGiver ? '물건을 걸어둘 위치 (내 문고리)' : '약속 장소 (문고리 위치)'}
                 </label>
                 <div className="flex items-center gap-2">
                   <input
@@ -1146,7 +1172,11 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
               {/* Points notice */}
               <div className="rounded-xl bg-[#EAF7F1] border border-[#CFEADF] px-3.5 py-2.5 flex items-center gap-2 text-[12px] font-bold text-[#0A6E4E]">
                 <Leaf className="w-4 h-4 shrink-0" />
-                <span>수령 완료 시 양측에 +150 에코 순환 포인트가 자동 적립됩니다.</span>
+                <span>
+                  {isGiver
+                    ? '이웃이 수령 완료 시 양측에 +150 에코 순환 포인트가 자동 적립됩니다.'
+                    : '수령 완료 시 양측에 +150 에코 순환 포인트가 자동 적립됩니다.'}
+                </span>
               </div>
 
               <button
@@ -1154,7 +1184,7 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
                 onClick={handleSendDoorPromise}
                 className="w-full h-12 rounded-xl bg-[#0A6E4E] hover:bg-[#085C41] text-white font-bold text-[14.5px] cursor-pointer"
               >
-                문고리 약속 카드 발송하기
+                {isGiver ? '문고리 전달 약속 카드 보내기' : '문고리 약속 카드 발송하기'}
               </button>
             </div>
           </div>
