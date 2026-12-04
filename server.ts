@@ -218,7 +218,7 @@ app.get('/api/geocode/reverse', async (req, res) => {
       return res.status(400).json({ error: '유효한 위도/경도 값이 필요합니다.' });
     }
 
-    const url = `https://nominatim.openstreetmap.org/reverse?format=json&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&zoom=16&addressdetails=1&accept-language=ko`;
+    const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lon)}&zoom=18&addressdetails=1&accept-language=ko`;
     const response = await fetch(url, {
       headers: {
         'Accept-Language': 'ko',
@@ -236,18 +236,29 @@ app.get('/api/geocode/reverse', async (req, res) => {
     };
 
     const addr = data.address ?? {};
-    const city = addr.city || addr.province || addr.state || '';
+    const province = addr.province || addr.state || '';
+    const city = addr.city || province || '';
     const gu = addr.borough || addr.county || addr.city_district || addr.district || '';
-    const dong = addr.quarter || addr.neighbourhood || addr.suburb || addr.town || addr.village || '';
+    const dongCandidates = [
+      addr.quarter,
+      addr.neighbourhood,
+      addr.suburb,
+      addr.village,
+      addr.town,
+      addr.hamlet,
+    ].filter((v): v is string => Boolean(v && v.trim()));
+    const dong = dongCandidates[0] || '';
 
-    const parts = [city, gu, dong].filter(Boolean);
+    const parts = [province && province !== city ? province : '', city, gu, dong].filter(Boolean);
     const fullAddress = parts.length > 0 ? parts.join(' ') : (data.display_name ?? '대한민국 현재 위치');
 
     return res.json({
       fullAddress,
+      province,
       city,
       gu,
       dong: dong || gu || city || '현재 동네',
+      dongCandidates,
       lat,
       lon,
     });

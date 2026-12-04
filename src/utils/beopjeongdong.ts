@@ -247,3 +247,186 @@ export function resolveFallbackCoordsForEntry(entry: BeopjeongdongEntry): { lat:
   }
   return { lat: 37.5665, lon: 126.978 };
 }
+
+const SIDO_ALIAS_MAP: Array<{ aliases: string[]; official: string }> = [
+  { aliases: ['서울특별시', '서울시', '서울'], official: '서울특별시' },
+  { aliases: ['부산광역시', '부산시', '부산'], official: '부산광역시' },
+  { aliases: ['대구광역시', '대구시', '대구'], official: '대구광역시' },
+  { aliases: ['인천광역시', '인천시', '인천'], official: '인천광역시' },
+  {
+    aliases: ['전남광주통합특별시', '광주광역시', '광주시', '광주', '전라남도', '전남'],
+    official: '전남광주통합특별시',
+  },
+  { aliases: ['대전광역시', '대전시', '대전'], official: '대전광역시' },
+  { aliases: ['울산광역시', '울산시', '울산'], official: '울산광역시' },
+  { aliases: ['세종특별자치시', '세종시', '세종'], official: '세종특별자치시' },
+  { aliases: ['경기도', '경기'], official: '경기도' },
+  { aliases: ['강원특별자치도', '강원도', '강원'], official: '강원특별자치도' },
+  { aliases: ['충청북도', '충북'], official: '충청북도' },
+  { aliases: ['충청남도', '충남'], official: '충청남도' },
+  { aliases: ['전북특별자치도', '전라북도', '전북'], official: '전북특별자치도' },
+  { aliases: ['경상북도', '경북'], official: '경상북도' },
+  { aliases: ['경상남도', '경남'], official: '경상남도' },
+  { aliases: ['제주특별자치도', '제주도', '제주'], official: '제주특별자치도' },
+];
+
+export function normalizeSidoForCsv(raw: string): string {
+  const cleaned = raw.trim();
+  if (!cleaned) return '';
+  for (const item of SIDO_ALIAS_MAP) {
+    if (item.aliases.some((alias) => cleaned === alias || cleaned.startsWith(alias))) {
+      return item.official;
+    }
+  }
+  return '';
+}
+
+function hasHangul(text: string): boolean {
+  return /[가-힣]/.test(text);
+}
+
+export interface ReverseGeoInput {
+  sidoCandidates: string[];
+  sigunguCandidates: string[];
+  dongCandidates: string[];
+}
+
+export function matchBeopjeongdongFromGeo(
+  entries: BeopjeongdongEntry[],
+  input: ReverseGeoInput,
+): BeopjeongdongEntry | null {
+  if (entries.length === 0) return null;
+
+  let normalizedSido = '';
+  for (const rawSido of input.sidoCandidates) {
+    const trimmed = rawSido.trim();
+    if (!trimmed || !hasHangul(trimmed)) continue;
+    const mapped = normalizeSidoForCsv(trimmed);
+    if (mapped) {
+      normalizedSido = mapped;
+      break;
+    }
+  }
+
+  const sigunguTokens = Array.from(
+    new Set(
+      input.sigunguCandidates
+        .map((s) => s.trim())
+        .filter((s) => Boolean(s) && hasHangul(s) && normalizeSidoForCsv(s) !== normalizedSido),
+    ),
+  );
+
+  // Build composite e.g. "수원시 영통구" if both city ("수원시") and gu ("영통구") are present
+  const cityToken = sigunguTokens.find((t) => t.endsWith('시'));
+  const guToken = sigunguTokens.find((t) => t.endsWith('구'));
+  const compositeSigungu = cityToken && guToken ? `${cityToken} ${guToken}` : '';
+
+  const dongVariants: Array<{ text: string; weight: number }> = [];
+  const seenDong = new Set<string>();
+  const addDongVariant = (text: string, weight: number) => {
+    const t = text.trim();
+    if (!t || !hasHangul(t)) return;
+    if (seenDong.has(t)) return;
+    seenDong.add(t);
+    dongVariants.push({ text: t, weight });
+  };
+
+  for (const rawDong of input.dongCandidates) {
+    const trimmed = rawDong.trim();
+    if (!trimmed || !hasHangul(trimmed)) continue;
+    // Skip top-level sido/sigungu strings accidentally placed in suburb/city
+    if (normalizeSidoForCsv(trimmed)) continue;
+    if (sigunguTokens.includes(trimmed) && !/[동읍면리]$/.test(trimmed)) continue;
+
+    addDongVariant(trimmed, 130);
+
+    // Strip administrative dong numbering e.g. "용현1·4동" -> "용현동", "논현1동" -> "논현동", "수유제1동" -> "수유동"
+    const stripped = trimmed.replace(/제?[0-9·.,\-]+(?=동$)/g, '').trim();
+    if (stripped && stripped !== trimmed && stripped.length >= 2) {
+      addDongVariant(stripped, 115);
+    }
+
+    // Handle combined administrative dong names like "논현고잔동" -> "논현동", "고잔동"
+    if (trimmed.endsWith('동') && trimmed.length >= 5 && !/[0-9]/.test(trimmed)) {
+      const stem = trimmed.slice(0, -1);
+      if (stem.length === 4) {
+        addDongVariant(`${stem.slice(0, 2)}동`, 80);
+        addDongVariant(`${stem.slice(2)}동`, 75);
+      }
+    }
+  }
+
+  let bestEntry: BeopjeongdongEntry | null = null;
+  let bestScore = -1;
+
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i];
+
+    // Strict province filtering so we never jump across cities/provinces (e.g. into Seoul Jongno)
+    if (normalizedSido && entry.sido !== normalizedSido) {
+      continue;
+    }
+
+    let score = normalizedSido ? 100 : 0;
+    let sigunguMatched = false;
+
+    if (compositeSigungu && entry.sigungu === compositeSigungu) {
+      score += 100;
+      sigunguMatched = true;
+    } else if (sigunguTokens.length > 0) {
+      const matchedTok = sigunguTokens.find(
+        (tok) =>
+          entry.sigungu === tok ||
+          entry.sigungu.endsWith(` ${tok}`) ||
+          entry.sigungu.startsWith(`${tok} `),
+      );
+      if (matchedTok) {
+        score += 85;
+        sigunguMatched = true;
+      } else {
+        score -= 70;
+      }
+    }
+
+    let dongMatched = false;
+    for (const variant of dongVariants) {
+      if (
+        entry.eupmyeondong === variant.text ||
+        entry.dong === variant.text ||
+        entry.ri === variant.text
+      ) {
+        score += variant.weight;
+        dongMatched = true;
+        break;
+      }
+    }
+
+    if (!dongMatched) {
+      for (const variant of dongVariants) {
+        if (variant.text.endsWith('동') && variant.text.length >= 3) {
+          const prefix = variant.text.slice(0, -1);
+          if (entry.eupmyeondong.startsWith(prefix) && entry.eupmyeondong.endsWith('동')) {
+            score += 55;
+            dongMatched = true;
+            break;
+          }
+        }
+      }
+    }
+
+    if (!entry.ri) {
+      score += 5;
+    }
+
+    if (dongMatched && score > bestScore) {
+      bestScore = score;
+      bestEntry = entry;
+    } else if (!dongMatched && sigunguMatched && dongVariants.length === 0 && score > bestScore) {
+      bestScore = score;
+      bestEntry = entry;
+    }
+  }
+
+  return bestEntry;
+}
+
