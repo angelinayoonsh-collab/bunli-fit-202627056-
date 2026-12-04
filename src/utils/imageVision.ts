@@ -1,9 +1,10 @@
+import { VISUAL_ASSETS } from '../data/mockVisuals';
 import { MaterialCategory, ScanResult } from '../types';
 
 export interface CompressedImageResult {
   dataUrl: string;
   base64Data: string;
-  mimeType: 'image/jpeg';
+  mimeType: string;
   fileName?: string;
 }
 
@@ -54,6 +55,28 @@ export function compressSourceToJpeg640(
   };
 }
 
+export function readFileAsDataUrlPayload(file: File): Promise<CompressedImageResult> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = String(reader.result || '');
+      const base64Data = extractBase64Data(dataUrl);
+      if (!dataUrl || !base64Data) {
+        reject(new Error('이미지 파일을 읽을 수 없습니다.'));
+        return;
+      }
+      resolve({
+        dataUrl,
+        base64Data,
+        mimeType: file.type && file.type.startsWith('image/') ? file.type : 'image/jpeg',
+        fileName: file.name,
+      });
+    };
+    reader.onerror = () => reject(new Error('이미지 파일을 읽지 못했습니다.'));
+    reader.readAsDataURL(file);
+  });
+}
+
 export function compressImageFileToJpeg640(file: File): Promise<CompressedImageResult> {
   return new Promise((resolve, reject) => {
     const objectUrl = URL.createObjectURL(file);
@@ -68,495 +91,399 @@ export function compressImageFileToJpeg640(file: File): Promise<CompressedImageR
         );
         URL.revokeObjectURL(objectUrl);
         resolve(result);
-      } catch (err) {
+      } catch {
         URL.revokeObjectURL(objectUrl);
-        reject(err);
+        readFileAsDataUrlPayload(file).then(resolve).catch(reject);
       }
     };
     img.onerror = () => {
       URL.revokeObjectURL(objectUrl);
-      const reader = new FileReader();
-      reader.onload = () => {
-        const dataUrl = String(reader.result || '');
-        resolve({
-          dataUrl,
-          base64Data: extractBase64Data(dataUrl),
-          mimeType: 'image/jpeg',
-          fileName: file.name,
-        });
-      };
-      reader.onerror = () => reject(new Error('Failed to read image file'));
-      reader.readAsDataURL(file);
+      readFileAsDataUrlPayload(file).then(resolve).catch(reject);
     };
     img.src = objectUrl;
   });
 }
 
-/**
- * Generates a crisp, CORS-free 640x480 studio preview snapshot on canvas
- * when live webcam hardware is unavailable in desktop/sandbox environments.
- */
-export function captureVirtualPreviewFrame(): CompressedImageResult {
-  const canvas = document.createElement('canvas');
-  canvas.width = 640;
-  canvas.height = 480;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    throw new Error('Canvas 2D context unavailable');
-  }
-
-  // Soft daylight studio background + surface
-  const bg = ctx.createLinearGradient(0, 0, 0, 480);
-  bg.addColorStop(0, '#E9F2EE');
-  bg.addColorStop(0.68, '#F6F9F7');
-  bg.addColorStop(1, '#DCE5E0');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, 640, 480);
-
-  // Subtle shadow beneath bottle
-  ctx.fillStyle = 'rgba(20, 40, 32, 0.14)';
-  ctx.beginPath();
-  ctx.ellipse(320, 404, 68, 16, 0, 0, Math.PI * 2);
-  ctx.fill();
-
-  // Transparent PET bottle body
-  const bottleGrad = ctx.createLinearGradient(255, 130, 385, 395);
-  bottleGrad.addColorStop(0, 'rgba(186, 230, 253, 0.72)');
-  bottleGrad.addColorStop(0.45, 'rgba(240, 249, 255, 0.88)');
-  bottleGrad.addColorStop(1, 'rgba(125, 211, 252, 0.68)');
-  ctx.fillStyle = bottleGrad;
-  ctx.strokeStyle = '#60A5FA';
-  ctx.lineWidth = 3;
-
-  ctx.beginPath();
-  ctx.roundRect(262, 168, 116, 230, 26);
-  ctx.fill();
-  ctx.stroke();
-
-  // Shoulder & neck
-  ctx.beginPath();
-  ctx.moveTo(274, 170);
-  ctx.quadraticCurveTo(290, 126, 300, 116);
-  ctx.lineTo(340, 116);
-  ctx.quadraticCurveTo(350, 126, 366, 170);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
-
-  // Blue cap
-  ctx.fillStyle = '#0284C7';
-  ctx.beginPath();
-  ctx.roundRect(297, 88, 46, 30, 6);
-  ctx.fill();
-
-  // Water level + highlight reflection
-  ctx.fillStyle = 'rgba(56, 189, 248, 0.25)';
-  ctx.fillRect(268, 286, 104, 96);
-
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.65)';
-  ctx.beginPath();
-  ctx.roundRect(278, 185, 14, 185, 7);
-  ctx.fill();
-
-  // Subtle PET embossing ribs
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.75)';
-  ctx.lineWidth = 2;
-  [215, 245, 275].forEach((y) => {
-    ctx.beginPath();
-    ctx.moveTo(272, y);
-    ctx.lineTo(368, y);
-    ctx.stroke();
-  });
-
-  const dataUrl = canvas.toDataURL('image/jpeg', JPEG_QUALITY);
-  return {
-    dataUrl,
-    base64Data: extractBase64Data(dataUrl),
-    mimeType: 'image/jpeg',
-    fileName: 'camera_pet_bottle.jpg',
-  };
+export interface ManualDisposalEntry {
+  id: string;
+  objectName: string;
+  keywords: string;
+  materialComposition: string;
+  disposalCategory: MaterialCategory;
+  disposalLocation: string;
+  isRecyclable: boolean;
+  steps: string[];
+  ecoTip: string;
+  fineWarning: string;
+  isSharable: boolean;
+  estimatedValueKrw: number;
+  ecoWeightKg: number;
+  sharableSummary: string;
+  imageUrl?: string;
 }
 
-interface VisualStats {
-  warmBrownRatio: number;
-  coolBlueCyanRatio: number;
-  greenBottleRatio: number;
-  metallicGrayRatio: number;
-  vividColorRatio: number;
-  brightPaperRatio: number;
-  avgBrightness: number;
-}
+export const MANUAL_DISPOSAL_CATALOG: ManualDisposalEntry[] = [
+  {
+    id: 'wireless-mouse',
+    objectName: '무선 컴퓨터 마우스',
+    keywords: '마우스 무선 전자기기 컴퓨팅 pc 주변기기 배터리',
+    materialComposition: 'ABS 플라스틱 외장 + 내부 전자기판 및 배터리 복합재질',
+    disposalCategory: '소형폐가전',
+    disposalLocation: '소형폐가전 전용 수거함 또는 동 주민센터',
+    isRecyclable: true,
+    steps: [
+      '하단 커버를 열어 건전지(배터리)를 분리한 뒤 폐건전지함에 따로 배출하기',
+      '겉면이 플라스틱이어도 내부 기판 때문에 일반 플라스틱 수거함 배출 금지',
+      '아파트 단지 내 소형폐가전 수거함 또는 가까운 동 주민센터에 무료 배출하기',
+    ],
+    ecoTip: '작동에 문제가 없다면 동네 순환 마켓에서 무료나눔·알뜰판매로 먼저 나눠보세요.',
+    fineWarning: '소형폐가전이나 배터리를 종량제 봉투·일반 플라스틱함에 섞어 버리면 화재 위험 및 과태료 대상이 됩니다.',
+    isSharable: true,
+    estimatedValueKrw: 5000,
+    ecoWeightKg: 0.4,
+    sharableSummary: '정상 작동하는 무선 마우스는 동네 이웃에게 유용하게 나눌 수 있어요',
+  },
+  {
+    id: 'keyboard-charger',
+    objectName: '키보드 · 충전기 · 케이블',
+    keywords: '키보드 충전기 어댑터 케이블 멀티탭 전선 전자제품',
+    materialComposition: '플라스틱 외장 + 구리 배선 및 전자회로기판(PCB)',
+    disposalCategory: '소형폐가전',
+    disposalLocation: '소형폐가전 전용 수거함 또는 동 주민센터',
+    isRecyclable: true,
+    steps: [
+      '무선 키보드 등 배터리가 들어간 제품은 건전지를 먼저 분리하기',
+      '케이블·전선은 끊지 말고 원형 그대로 돌돌 말아 묶어두기',
+      '소형폐가전 전용 수거함이나 주민센터·전자제품 매장 수거함에 배출하기',
+    ],
+    ecoTip: '내부 구리와 희귀금속 회수를 위해 일반 플라스틱이 아닌 소형폐가전함에 배출해야 합니다.',
+    fineWarning: '전선이나 충전기를 일반 종량제 봉투에 넣으면 폐기물 처리시설 화재 원인이 될 수 있어요.',
+    isSharable: true,
+    estimatedValueKrw: 4000,
+    ecoWeightKg: 0.6,
+    sharableSummary: '사용 가능한 충전기와 키보드는 동네 이웃 나눔 수요가 높아요',
+  },
+  {
+    id: 'earbuds-small-appliance',
+    objectName: '블루투스 이어폰 · 소형가전',
+    keywords: '이어폰 에어팟 버즈 헤드폰 보조배터리 리튬이온',
+    materialComposition: '플라스틱 하우징 + 리튬이온 배터리 및 마이크로 회로기판',
+    disposalCategory: '소형폐가전',
+    disposalLocation: '폐건전지·소형폐가전 전용 수거함',
+    isRecyclable: true,
+    steps: [
+      '리튬이온 배터리가 내장되어 있어 임의로 분해하거나 구멍 내지 않기',
+      '충전 케이스와 이어버드를 함께 묶어 물기가 닿지 않게 보관하기',
+      '동 주민센터·아파트 소형폐가전 전용 수거함 또는 폐건전지함에 배출하기',
+    ],
+    ecoTip: '내장 리튬 배터리는 압축 시 폭발 위험이 있어 반드시 소형폐가전 전용 수거함으로 배출해야 합니다.',
+    fineWarning: '소형 리튬 배터리 제품을 종량제 봉투에 버리면 쓰레기 수거차 화재의 주원인이 됩니다.',
+    isSharable: false,
+    estimatedValueKrw: 0,
+    ecoWeightKg: 0.2,
+    sharableSummary: '소형폐가전 분리배출로 유해 물질 유출을 막고 희소 금속을 회수해요',
+  },
+  {
+    id: 'hairdryer-appliance',
+    objectName: '헤어드라이어 · 소형 생활가전',
+    keywords: '드라이기 선풍기 전기포트 다리미 토스터 스탠드 가전',
+    materialComposition: '내열 ABS 플라스틱 외장 + 모터·열선 및 구리 전선',
+    disposalCategory: '소형폐가전',
+    disposalLocation: '소형폐가전 전용 수거함 (대형 시 폐가전 무상 방문수거)',
+    isRecyclable: true,
+    steps: [
+      '전원 코드를 뽑아 잔열을 식히고 전선을 본체에 감아 정리하기',
+      '먼지 필터나 분리 가능한 노즐이 흔들리지 않게 함께 묶어두기',
+      '소형폐가전 전용 수거함에 넣거나 5개 이상 시 e-순환거버넌스(1599-0903) 무료 방문수거 신청하기',
+    ],
+    ecoTip: '정상 작동하는 드라이기·탁상 스탠드는 버리기 전 이웃 나눔을 올리면 빠르게 거래돼요.',
+    fineWarning: '소형가전을 일반 플라스틱·종량제 봉투에 버리면 과태료 부과 대상이 됩니다.',
+    isSharable: true,
+    estimatedValueKrw: 7000,
+    ecoWeightKg: 0.9,
+    sharableSummary: '정상 작동하는 소형 생활가전은 동네 마켓에서 이웃에게 바로 나눌 수 있어요',
+  },
+  {
+    id: 'pet-bottle',
+    objectName: '투명 생수 · 음료 페트병',
+    keywords: '생수 페트병 물병 음료수 투명 pet',
+    materialComposition: '무색 단일 PET 몸체 + PP 뚜껑 + 비닐 라벨',
+    disposalCategory: '플라스틱류',
+    disposalLocation: '투명 페트병 전용 수거함',
+    isRecyclable: true,
+    steps: [
+      '병 안의 음료·생수를 완전히 비우고 물로 가볍게 헹궈내기',
+      '겉면 비닐 라벨과 병목 고리를 떼어 라벨은 비닐류로 따로 배출하기',
+      '발이나 손으로 눌러 찌그러뜨린 뒤 뚜껑을 닫아 투명 페트병 전용 수거함에 넣기',
+    ],
+    ecoTip: '투명 페트병은 일반 유색 플라스틱과 분리해야 고품질 재생 의류 원사로 재활용됩니다.',
+    fineWarning: '라벨이 붙어 있거나 일반 플라스틱과 섞이면 혼합 배출로 과태료 대상이 될 수 있어요.',
+    isSharable: false,
+    estimatedValueKrw: 0,
+    ecoWeightKg: 0.3,
+    sharableSummary: '깨끗한 투명 페트병 분리배출로 고품질 재생 원사 순환에 동참해요',
+    imageUrl: VISUAL_ASSETS.pet_bottle,
+  },
+  {
+    id: 'plastic-container',
+    objectName: '플라스틱 배달용기 · 반찬통',
+    keywords: '플라스틱 배달 용기 반찬통 샴푸통 요거트컵 텀블러',
+    materialComposition: '일반 플라스틱 (PP·PE·PS 단일 또는 착색 플라스틱)',
+    disposalCategory: '플라스틱류',
+    disposalLocation: '일반 플라스틱류 수거함',
+    isRecyclable: true,
+    steps: [
+      '내부 음식물 찌꺼기와 기름기를 주방세제·물로 깨끗하게 세척하기',
+      '뚜껑의 비닐 실링, 종이 스티커, 라벨 등 다른 재질을 떼어내기',
+      '물기를 털어 건조한 뒤 투명 페트병함이 아닌 일반 플라스틱 수거함에 배출하기',
+    ],
+    ecoTip: '기름이나 빨간 양념이 세척되지 않고 붉게 착색된 용기는 일반쓰레기(종량제봉투)로 버려주세요.',
+    fineWarning: '음식물이 묻은 플라스틱 용기를 수거함에 넣으면 다른 재활용품까지 오염됩니다.',
+    isSharable: true,
+    estimatedValueKrw: 1000,
+    ecoWeightKg: 0.4,
+    sharableSummary: '깨끗한 다회용 밀폐용기·반찬통은 동네 이웃에게 나눔할 수도 있어요',
+  },
+  {
+    id: 'cardboard-box',
+    objectName: '골판지 택배 종이 상자',
+    keywords: '종이 박스 택배 상자 골판지 책 서류 쇼핑백',
+    materialComposition: '골판지(천연 펄프) + 비닐 테이프·송장 스티커',
+    disposalCategory: '종이류',
+    disposalLocation: '종이류 전용 수거함',
+    isRecyclable: true,
+    steps: [
+      '상자 겉면에 붙은 비닐 테이프와 개인정보 택배 송장 스티커를 모두 제거하기',
+      '물이나 음식물 기름에 심하게 젖은 부위가 있다면 가위로 잘라 종량제 봉투에 버리기',
+      '박스를 납작하게 펼쳐 차곡차곡 묶어서 종이류 수거함에 배출하기',
+    ],
+    ecoTip: '송장 스티커와 테이프를 떼어야 폐지 해리 공정에서 불순물 없이 깨끗한 종이로 재탄생합니다.',
+    fineWarning: '비닐 코팅지·감열지 영수증·테이프가 붙은 채 배출하면 재활용 선별이 거부될 수 있어요.',
+    isSharable: true,
+    estimatedValueKrw: 0,
+    ecoWeightKg: 0.8,
+    sharableSummary: '튼튼한 이사·택배 박스는 동네 이웃에게 무료 나눔해도 좋아요',
+    imageUrl: VISUAL_ASSETS.bookstand,
+  },
+  {
+    id: 'paper-carton',
+    objectName: '우유 · 주스 종이팩(멸균팩)',
+    keywords: '우유팩 두유팩 주스팩 멸균팩 종이팩',
+    materialComposition: '천연 펄프 + 내부 폴리에틸렌(PE)·알루미늄 코팅',
+    disposalCategory: '종이류',
+    disposalLocation: '종이팩 전용 수거함 또는 주민센터 교환 창구',
+    isRecyclable: true,
+    steps: [
+      '팩 안의 우유·음료 잔여물을 물로 깨끗이 헹궈내기',
+      '가위로 팩을 펼쳐 내부 물기를 완전히 건조시키기',
+      '일반 폐지함이 아닌 종이팩 전용 수거함이나 행정복지센터에 별도 배출하기',
+    ],
+    ecoTip: '우유팩과 멸균팩을 모아 가까운 주민센터에 가져가면 화장지·종량제봉투 등으로 교환해 주는 지자체가 많아요.',
+    fineWarning: '종이팩을 일반 신문·박스와 섞으면 코팅층 때문에 폐지 재활용이 어려워집니다.',
+    isSharable: false,
+    estimatedValueKrw: 0,
+    ecoWeightKg: 0.2,
+    sharableSummary: '종이팩은 일반 종이류와 구분해 배출하면 고급 미용티슈로 재활용돼요',
+  },
+  {
+    id: 'vinyl-pouch',
+    objectName: '과자 봉지 · 포장 비닐 · 에어캡',
+    keywords: '비닐 과자봉지 라면봉지 뽁뽁이 에어캡 택배비닐',
+    materialComposition: '필름형 합성수지(LDPE·PP·증착 필름)',
+    disposalCategory: '비닐류',
+    disposalLocation: '비닐류 전용 수거함',
+    isRecyclable: true,
+    steps: [
+      '봉지 안쪽 부스러기와 기름기·물기를 깨끗이 털거나 헹궈 말리기',
+      '택배 비닐·에어캡에 붙은 종이 송장과 테이프 조각 떼어내기',
+      '바람에 날리지 않게 투명 봉투에 모아 묶은 뒤 비닐류 전용 수거함에 배출하기',
+    ],
+    ecoTip: '국물·양념이 심하게 묻어 지워지지 않는 비닐은 깨끗이 씻기 어렵다면 종량제 봉투에 버려주세요.',
+    fineWarning: '이물질이 묻은 비닐을 재활용함에 넣으면 선별 작업장 전체가 오염됩니다.',
+    isSharable: false,
+    estimatedValueKrw: 0,
+    ecoWeightKg: 0.1,
+    sharableSummary: '깨끗한 에어캡과 포장 비닐은 고형연료·재생 원료로 소중히 활용돼요',
+  },
+  {
+    id: 'aluminum-can',
+    objectName: '알루미늄 음료 캔 · 부탄가스',
+    keywords: '캔 알루미늄 음료캔 맥주캔 참치캔 부탄가스 철캔',
+    materialComposition: '알루미늄 또는 철 금속',
+    disposalCategory: '금속·캔·유리병류',
+    disposalLocation: '캔·고철류 전용 수거함',
+    isRecyclable: true,
+    steps: [
+      '음료나 내용물을 완전히 비우고 물로 1~2회 가볍게 헹궈내기',
+      '플라스틱 뚜껑·비닐 라벨이 붙어 있다면 떼어내 각각 분리하기',
+      '부피를 줄여 찌그러뜨린 뒤 캔류 수거함에 넣기 (부탄가스는 야외에서 구멍 뚫어 가스 완전히 제거 후 배출)',
+    ],
+    ecoTip: '알루미늄 캔은 녹여서 무한 재활용이 가능한 최고 가치의 순환 자원입니다.',
+    fineWarning: '캔 안에 담배꽁초나 이물질을 넣으면 선별이 불가해 과태료 대상이 될 수 있어요.',
+    isSharable: false,
+    estimatedValueKrw: 0,
+    ecoWeightKg: 0.3,
+    sharableSummary: '깨끗한 캔 분리배출은 새 알루미늄 생산 에너지의 95%를 절약해요',
+  },
+  {
+    id: 'glass-bottle',
+    objectName: '음료 · 주류 · 소스 유리병',
+    keywords: '유리병 소주병 맥주병 와인병 잼병 소스병',
+    materialComposition: '소다석회 유리 몸체 + 금속·플라스틱 마개',
+    disposalCategory: '금속·캔·유리병류',
+    disposalLocation: '유리병 전용 수거함 (빈용기 보증금 마트 환급 가능)',
+    isRecyclable: true,
+    steps: [
+      '병 안의 음료·소스 찌꺼기를 비우고 물로 깨끗이 헹궈내기',
+      '금속 왕관 뚜껑이나 플라스틱 마개는 분리해 각 재질별 수거함에 배출하기',
+      '깨지지 않게 주의하여 유리병 전용 수거함에 넣기 (소주·맥주병은 마트에서 보증금 환급 가능)',
+    ],
+    ecoTip: '깨진 유리, 도자기 머그컵, 내열유리 냄비 뚜껑은 유리병이 아니므로 불연성 마대/종량제 봉투로 배출해야 합니다.',
+    fineWarning: '도자기나 깨진 유리를 유리병 수거함에 섞으면 수거 작업자가 크게 다칠 수 있어요.',
+    isSharable: false,
+    estimatedValueKrw: 100,
+    ecoWeightKg: 0.6,
+    sharableSummary: '빈용기 보증금 병을 마트에 반환하면 환경 보호와 소액 환급을 동시에 챙겨요',
+  },
+  {
+    id: 'stainless-tumbler',
+    objectName: '스테인리스 텀블러 · 금속 식기',
+    keywords: '텀블러 보온병 스테인리스 스텐 냄비 프라이팬 식기',
+    materialComposition: '스테인리스 스틸(SUS) 몸체 + 실리콘 패킹 및 플라스틱 뚜껑',
+    disposalCategory: '금속·캔·유리병류',
+    disposalLocation: '고철·금속류 수거함 (상태 양호 시 이웃 나눔 권장)',
+    isRecyclable: true,
+    steps: [
+      '뚜껑의 플라스틱 부분과 실리콘 패킹을 분리해 각각 플라스틱·일반쓰레기로 구분하기',
+      '스테인리스 본체는 세척 후 물기를 제거하기',
+      '사용 가능한 상태라면 동네 마켓에 나눔하고, 폐기 시 캔·고철류 수거함에 배출하기',
+    ],
+    ecoTip: '텀블러는 플라스틱이 아닌 금속(스테인리스) 제품이므로 고철·금속류 또는 나눔을 권장해요.',
+    fineWarning: '실리콘 패킹·플라스틱 뚜껑을 분리하지 않으면 고철 재활용 품질이 떨어집니다.',
+    isSharable: true,
+    estimatedValueKrw: 4000,
+    ecoWeightKg: 0.5,
+    sharableSummary: '세척 후 깔끔한 텀블러는 동네 이웃 나눔으로도 인기가 많아요',
+    imageUrl: VISUAL_ASSETS.tumbler,
+  },
+  {
+    id: 'clothing-textile',
+    objectName: '의류 · 에코백 · 수건 원단',
+    keywords: '옷 의류 티셔츠 바지 패딩 에코백 수건 담요 신발 가방',
+    materialComposition: '면·폴리에스터 등 섬유 원단',
+    disposalCategory: '의류·원단',
+    disposalLocation: '의류수거함 또는 동네 순환 마켓 나눔',
+    isRecyclable: true,
+    steps: [
+      '오염·젖음이 없는지 확인하고 주머니 속 물건(영수증·동전 등) 비우기',
+      '지퍼·단추가 멀쩡해 입을 수 있는 옷은 동네 이웃 나눔 또는 의류수거함에 배출하기',
+      '심하게 찢어지거나 젖은 옷, 솜이불·베개는 의류수거함 대신 종량제·대형폐기물로 배출하기',
+    ],
+    ecoTip: '수건·면티셔츠·에코백은 깨끗하다면 지역 유기동물 보호소 기부나 동네 마켓 나눔도 좋아요.',
+    fineWarning: '젖거나 곰팡이 핀 옷·솜이불을 의류수거함에 넣으면 전체 의류가 폐기될 수 있어요.',
+    isSharable: true,
+    estimatedValueKrw: 3000,
+    ecoWeightKg: 1.0,
+    sharableSummary: '안 입는 깨끗한 옷과 에코백은 이웃에게 나누면 탄소 발자국을 크게 줄여요',
+  },
+  {
+    id: 'furniture-stool',
+    objectName: '원목 의자 · 소형 생활가구',
+    keywords: '의자 스툴 책상 선반 협탁 행거 서랍장 가구',
+    materialComposition: '원목·MDF 합판 및 금속 체결 부속',
+    disposalCategory: '가구·대형폐기물',
+    disposalLocation: '지자체 대형폐기물 신고 또는 동네 마켓 무료나눔',
+    isRecyclable: true,
+    steps: [
+      '사용 가능한 상태라면 버리기 전 동네 순환 마켓에 무료나눔·알뜰판매 먼저 등록하기',
+      '폐기해야 할 경우 거주 지자체 홈페이지나 앱(여기로 등)에서 대형폐기물 스티커 발급하기',
+      '신고 필증을 부착해 지정된 날짜·장소에 내놓기',
+    ],
+    ecoTip: '가구는 폐기 수수료(2,000~10,000원)가 발생하므로 쓸 수 있다면 무료나눔이 훨씬 경제적이에요!',
+    fineWarning: '스티커 없이 가구를 무단 배출하면 폐기물관리법 위반으로 과태료가 부과됩니다.',
+    isSharable: true,
+    estimatedValueKrw: 8000,
+    ecoWeightKg: 3.5,
+    sharableSummary: '멀쩡한 소형 가구는 이웃에게 무료나눔하면 폐기 수수료를 100% 아낄 수 있어요',
+    imageUrl: VISUAL_ASSETS.ikea_table,
+  },
+  {
+    id: 'ceramic-broken-glass',
+    objectName: '도자기 머그컵 · 깨진 유리 · 거울',
+    keywords: '도자기 머그컵 그릇 접시 깨진유리 거울 냄비뚜껑',
+    materialComposition: '세라믹(도자기) · 강화/내열유리 (재활용 불가 불연성)',
+    disposalCategory: '일반쓰레기(종량제봉투)',
+    disposalLocation: '불연성 폐기물 전용 마대 또는 신문지 포장 후 종량제 봉투',
+    isRecyclable: false,
+    steps: [
+      '유리병 수거함이 아닌 일반 폐기 대상(불연성)임을 확인하기',
+      '날카로운 파편이 봉투를 뚫지 않도록 두꺼운 신문지·박스로 여러 겹 감싸기',
+      '양에 따라 소량은 일반 종량제 봉투(표기), 다량은 주민센터·마트 불연성 마대에 배출하기',
+    ],
+    ecoTip: '금 간 곳이 없는 예쁜 머그컵이나 식기류는 이웃에게 나눔하면 쓰레기를 줄일 수 있어요.',
+    fineWarning: '도자기나 깨진 유리를 유리병 재활용함에 버리면 재활용 공정 사고 및 과태료 대상이 됩니다.',
+    isSharable: false,
+    estimatedValueKrw: 0,
+    ecoWeightKg: 0.4,
+    sharableSummary: '재활용 불가 불연성 품목을 안전하게 구분 배출해 수거 안전을 지켜요',
+  },
+  {
+    id: 'general-waste',
+    objectName: '영수증 · 칫솔 · 복합재질 일반쓰레기',
+    keywords: '영수증 칫솔 면도기 고무장갑 코팅지 알약포장 일반쓰레기',
+    materialComposition: '복합 합성수지 · 감열지 · 다중 재질 (분리 불가)',
+    disposalCategory: '일반쓰레기(종량제봉투)',
+    disposalLocation: '일반 종량제 봉투',
+    isRecyclable: false,
+    steps: [
+      '분리해서 떼어낼 수 있는 종이상자·포장재만 먼저 따로 빼두기',
+      '남은 물기와 음식물 이물질은 최대한 털어내 악취 방지하기',
+      '거주 지역 규격 종량제 봉투에 담아 지정된 배출 시간·장소에 버리기',
+    ],
+    ecoTip: '영수증(감열지), 코팅 종이, 칫솔, 고무장갑, 보냉 아이스팩(젤형)은 종량제 봉투 대상이에요.',
+    fineWarning: '복합재질 일반쓰레기를 재활용함에 섞으면 선별장 폐기 비용과 과태료가 발생할 수 있어요.',
+    isSharable: false,
+    estimatedValueKrw: 0,
+    ecoWeightKg: 0.2,
+    sharableSummary: '올바른 일반쓰레기 구분 배출이 우리 동네 재활용 선별률을 높여요',
+  },
+];
 
-function analyzeCanvasVisualStats(dataUrl: string): Promise<VisualStats> {
-  return new Promise((resolve) => {
-    const defaultStats: VisualStats = {
-      warmBrownRatio: 0,
-      coolBlueCyanRatio: 0.35,
-      greenBottleRatio: 0,
-      metallicGrayRatio: 0.1,
-      vividColorRatio: 0,
-      brightPaperRatio: 0.2,
-      avgBrightness: 0.65,
-    };
-
-    if (!dataUrl || typeof document === 'undefined') {
-      resolve(defaultStats);
-      return;
-    }
-
-    const img = new Image();
-    img.onload = () => {
-      try {
-        const size = 64;
-        const canvas = document.createElement('canvas');
-        canvas.width = size;
-        canvas.height = size;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(defaultStats);
-          return;
-        }
-        ctx.drawImage(img, 0, 0, size, size);
-        const pixels = ctx.getImageData(0, 0, size, size).data;
-
-        let warmBrown = 0;
-        let coolBlueCyan = 0;
-        let greenBottle = 0;
-        let metallicGray = 0;
-        let vividColor = 0;
-        let brightPaper = 0;
-        let brightnessSum = 0;
-        const total = size * size;
-
-        for (let i = 0; i < pixels.length; i += 4) {
-          const r = pixels[i];
-          const g = pixels[i + 1];
-          const b = pixels[i + 2];
-          const max = Math.max(r, g, b);
-          const min = Math.min(r, g, b);
-          const diff = max - min;
-          const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-          brightnessSum += lum;
-
-          if (r > b + 28 && g > b + 12 && r >= 110 && r <= 220 && g <= 190 && diff > 25) {
-            warmBrown++;
-          }
-          if (b >= r + 15 && lum > 0.38) {
-            coolBlueCyan++;
-          }
-          if (g > r + 18 && g > b + 12 && lum > 0.2 && lum < 0.78) {
-            greenBottle++;
-          }
-          if (diff < 18 && lum >= 0.32 && lum <= 0.78) {
-            metallicGray++;
-          }
-          if (diff > 65 && lum > 0.25 && lum < 0.88) {
-            vividColor++;
-          }
-          if (diff < 22 && lum > 0.82) {
-            brightPaper++;
-          }
-        }
-
-        resolve({
-          warmBrownRatio: warmBrown / total,
-          coolBlueCyanRatio: coolBlueCyan / total,
-          greenBottleRatio: greenBottle / total,
-          metallicGrayRatio: metallicGray / total,
-          vividColorRatio: vividColor / total,
-          brightPaperRatio: brightPaper / total,
-          avgBrightness: brightnessSum / total,
-        });
-      } catch {
-        resolve(defaultStats);
-      }
-    };
-    img.onerror = () => resolve(defaultStats);
-    img.src = dataUrl;
-  });
-}
-
-type FallbackPresetKey =
-  | 'pet'
-  | 'plastic'
-  | 'paper_box'
-  | 'paper_pack'
-  | 'can'
-  | 'glass'
-  | 'vinyl'
-  | 'furniture_appliance'
-  | 'general';
-
-function buildFallbackPreset(key: FallbackPresetKey, district: string): Omit<ScanResult, 'id' | 'imageUrl' | 'created_at'> {
-  const presets: Record<
-    FallbackPresetKey,
-    {
-      item_name: string;
-      materialCategory: MaterialCategory;
-      subMaterialDetail: string;
-      isRecyclable: boolean;
-      disposal_type: string;
-      confidence: number;
-      fine_warning: string;
-      ecoTip: string;
-      steps: string[];
-      reusable_suggestion: boolean;
-      eco_weight_kg: number;
-      estimated_value_krw: number;
-      sharableSummary: string;
-    }
-  > = {
-    pet: {
-      item_name: '투명 생수 페트병',
-      materialCategory: '플라스틱류',
-      subMaterialDetail: '투명 페트병 (무색 단일 PET · 전용 수거함)',
-      isRecyclable: true,
-      disposal_type: `${district} 투명 페트병 전용 수거함`,
-      confidence: 96.4,
-      fine_warning: '라벨을 제거하지 않거나 일반 유색 플라스틱과 섞어 배출하면 혼합 배출로 분류될 수 있어요.',
-      ecoTip: `${district} 기준 투명 페트병은 일반 플라스틱과 분리해 전용 수거함에 배출해야 고품질 의류·용기 원료로 재탄생해요.`,
-      steps: [
-        '병 안의 내용물을 완전히 비우고 물로 가볍게 헹구기',
-        '겉면 비닐 라벨과 병목의 뚜껑 고리를 떼어 비닐류로 분리하기',
-        '부피를 줄여 찌그러뜨린 뒤 뚜껑을 닫아 투명 페트병 전용 수거함에 배출하기',
-      ],
-      reusable_suggestion: false,
-      eco_weight_kg: 0.3,
-      estimated_value_krw: 0,
-      sharableSummary: '올바른 투명 페트병 분리배출로 고품질 재생 원사 순환에 동참해요',
-    },
-    plastic: {
-      item_name: '플라스틱 생활용기 · 배달용기',
-      materialCategory: '플라스틱류',
-      subMaterialDetail: '일반 플라스틱 (PP·PE·PS · 일반 플라스틱함)',
-      isRecyclable: true,
-      disposal_type: `${district} 일반 플라스틱류 수거함`,
-      confidence: 94.2,
-      fine_warning: '음식물·기름때가 묻어 있거나 비닐 덮개가 붙어 있으면 재활용 선별이 거부됩니다.',
-      ecoTip: '투명 페트병 전용 수거함이 아닌 일반 플라스틱 수거함에 세척 후 배출해 주세요.',
-      steps: [
-        '내부 음식물과 기름기를 주방세제와 물로 깨끗이 씻어내기',
-        '뚜껑의 비닐 실링이나 종이·스티커 라벨을 완전히 제거하기',
-        '물기를 털어낸 뒤 일반 플라스틱류 수거함에 배출하기',
-      ],
-      reusable_suggestion: true,
-      eco_weight_kg: 0.4,
-      estimated_value_krw: 1000,
-      sharableSummary: '깨끗한 다회용 반찬통·생활용품이라면 이웃 나눔도 가능해요',
-    },
-    paper_box: {
-      item_name: '골판지 택배 종이박스',
-      materialCategory: '종이류',
-      subMaterialDetail: '골판지 · 일반 종이류 (테이프·송장 제거)',
-      isRecyclable: true,
-      disposal_type: `${district} 종이류 전용 수거함`,
-      confidence: 95.8,
-      fine_warning: '비닐 테이프와 송장 스티커를 떼지 않으면 폐지 재활용 공정에서 불순물로 폐기됩니다.',
-      ecoTip: `${district} 기준 종이박스는 테이프·철핀 등 이물질을 제거하고 납작하게 펼쳐 묶어서 배출해 주세요.`,
-      steps: [
-        '겉면에 붙은 택배 송장 스티커와 비닐 테이프를 모두 떼어내기',
-        '기름이나 물기에 심하게 젖은 부분이 있다면 가위로 잘라내기',
-        '박스를 납작하게 펼쳐서 종이류 수거함 또는 배출 장소에 내놓기',
-      ],
-      reusable_suggestion: true,
-      eco_weight_kg: 0.8,
-      estimated_value_krw: 0,
-      sharableSummary: '깨끗하고 튼튼한 이사·택배 박스는 동네 이웃에게 나눔할 수도 있어요',
-    },
-    paper_pack: {
-      item_name: '우유 · 주스 종이팩',
-      materialCategory: '종이류',
-      subMaterialDetail: '종이팩 (살균팩·멸균팩 · 전용 수거함)',
-      isRecyclable: true,
-      disposal_type: `${district} 종이팩 전용 수거함 (주민센터 교환 가능)`,
-      confidence: 93.7,
-      fine_warning: '일반 폐지(신문·박스)와 섞이면 코팅 성분 때문에 재활용이 어려워집니다.',
-      ecoTip: '우유팩·두유팩은 물로 헹궈 펼쳐 말린 뒤 동네 종이팩 전용함이나 행정복지센터에 모으면 휴지 등으로 교환할 수 있어요.',
-      steps: [
-        '팩 내부를 물로 깨끗이 헹궈 우유·음료 잔여물 없애기',
-        '가위로 펼치거나 납작하게 눌러 충분히 건조시키기',
-        '일반 종이류가 아닌 종이팩 전용 수거함에 분리 배출하기',
-      ],
-      reusable_suggestion: false,
-      eco_weight_kg: 0.2,
-      estimated_value_krw: 0,
-      sharableSummary: '종이팩은 일반 종이류와 구분해 배출하면 고급 화장지로 재탄생해요',
-    },
-    can: {
-      item_name: '알루미늄 음료 캔 · 금속류',
-      materialCategory: '금속·캔·유리병류',
-      subMaterialDetail: '알루미늄·철 캔류 (금속 캔 전용 배출)',
-      isRecyclable: true,
-      disposal_type: `${district} 캔류 전용 수거함`,
-      confidence: 95.5,
-      fine_warning: '캔 내부에 담배꽁초나 이물질이 들어 있거나 내용물이 남아 있으면 재활용이 불가합니다.',
-      ecoTip: `${district} 기준 금속 캔은 물로 헹군 뒤 발로 밟아 부피를 줄여 캔류 수거함에 배출하면 100% 자원화돼요.`,
-      steps: [
-        '음료·내용물을 비우고 물로 1~2회 가볍게 헹궈내기',
-        '플라스틱 뚜껑이나 라벨 등 다른 재질이 붙어 있다면 분리하기',
-        '부피를 줄여 찌그러뜨린 뒤 캔·고철류 수거함에 배출하기',
-      ],
-      reusable_suggestion: false,
-      eco_weight_kg: 0.3,
-      estimated_value_krw: 0,
-      sharableSummary: '알루미늄 캔은 무한 재활용이 가능한 고가치 순환 자원이에요',
-    },
-    glass: {
-      item_name: '음료 · 주류 유리병',
-      materialCategory: '금속·캔·유리병류',
-      subMaterialDetail: '유리병류 (소주·맥주·음료병 · 보증금/전용함)',
-      isRecyclable: true,
-      disposal_type: `${district} 유리병 전용 수거함`,
-      confidence: 94.8,
-      fine_warning: '깨진 유리, 도자기, 내열유리 냄비 뚜껑은 재활용이 불가하므로 신문지에 싸서 일반쓰레기 또는 전용 마대에 버려야 합니다.',
-      ecoTip: '소주·맥주병 등 빈용기 보증금 표시가 있는 병은 가까운 마트·편의점에서 현금으로 환급받을 수 있어요.',
-      steps: [
-        '병 안을 비우고 물로 헹구어 이물질·담배꽁초 제거하기',
-        '금속·플라스틱 병뚜껑을 분리해 각 재질별로 배출하기',
-        '깨지지 않도록 주의해 유리병 전용 수거함에 넣기',
-      ],
-      reusable_suggestion: false,
-      eco_weight_kg: 0.6,
-      estimated_value_krw: 100,
-      sharableSummary: '깨끗한 유리병은 소독 후 그대로 재사용하거나 녹여 새 병으로 만들어요',
-    },
-    vinyl: {
-      item_name: '과자 봉지 · 포장 비닐류',
-      materialCategory: '비닐류',
-      subMaterialDetail: '필름·시트형 비닐 포장재 (비닐류 전용함)',
-      isRecyclable: true,
-      disposal_type: `${district} 비닐류 전용 수거함`,
-      confidence: 93.4,
-      fine_warning: '국물·기름이 묻었거나 이물질이 심한 비닐은 일반 종량제 봉투로 버려야 합니다.',
-      ecoTip: `${district} 기준 과자봉지·라면봉지·에어캡(뽁뽁이)은 이물질이 없다면 투명 봉투에 모아 비닐류로 배출해 주세요.`,
-      steps: [
-        '봉지 안쪽의 과자 부스러기·양념·물기를 털거나 씻어내기',
-        '택배 비닐·에어캡에 붙은 종이 송장과 테이프 떼어내기',
-        '바람에 날리지 않게 뭉치거나 묶어 비닐류 전용 수거함에 배출하기',
-      ],
-      reusable_suggestion: false,
-      eco_weight_kg: 0.1,
-      estimated_value_krw: 0,
-      sharableSummary: '깨끗한 에어캡·택배 비닐은 분리배출 시 고형연료·재생원료로 활용돼요',
-    },
-    furniture_appliance: {
-      item_name: '생활가구 · 소형가전 제품',
-      materialCategory: '음식물 쓰레기 및 일반쓰레기',
-      subMaterialDetail: '소형가전·가구 (나눔 우선 · 전용 수거함/대형폐기물)',
-      isRecyclable: true,
-      disposal_type: `${district} 소형가전 전용함 / 대형폐기물 신고`,
-      confidence: 94.6,
-      fine_warning: '소형가전이나 배터리를 종량제 봉투에 버리면 화재 위험 및 과태료 10만 원 부과 대상이 됩니다.',
-      ecoTip: `작동하거나 쓸 만한 가구·가전은 버리기 전에 동네 순환 마켓에서 무료나눔·알뜰판매를 먼저 추천해요!`,
-      steps: [
-        '정상 작동 여부와 외관 상태를 확인해 나눔·판매 가능 여부 점검하기',
-        '폐기 시 소형가전은 아파트·동네 전용 수거함에 원형 그대로 넣기',
-        '크기가 큰 가구·대형가전은 지자체 대형폐기물 신고 또는 무상 방문수거(1599-0903) 신청하기',
-      ],
-      reusable_suggestion: true,
-      eco_weight_kg: 2.5,
-      estimated_value_krw: 8000,
-      sharableSummary: '상태가 양호하다면 폐기 비용을 아끼고 동네 이웃에게 가치 있게 나눌 수 있어요!',
-    },
-    general: {
-      item_name: '오염 용기 · 복합재질 일반쓰레기',
-      materialCategory: '음식물 쓰레기 및 일반쓰레기',
-      subMaterialDetail: '재활용 불가 품목 (종량제 봉투 배출)',
-      isRecyclable: false,
-      disposal_type: `${district} 일반 종량제 봉투`,
-      confidence: 92.1,
-      fine_warning: '재활용이 불가능한 오염·복합재질 품목을 분리수거함에 넣으면 선별 작업에 큰 지장을 줍니다.',
-      ecoTip: `${district} 기준 세척이 안 되는 기름·양념 오염 용기, 영수증, 도자기·거울·고무류는 종량제 봉투로 배출해 주세요.`,
-      steps: [
-        '재활용 가능한 분리 부품(뚜껑·박스 등)이 있다면 먼저 분리하기',
-        '물기나 음식물 잔여물은 최대한 비워 악취 방지하기',
-        '규격 종량제 봉투에 담아 지정된 시간·장소에 배출하기',
-      ],
-      reusable_suggestion: false,
-      eco_weight_kg: 0.3,
-      estimated_value_krw: 0,
-      sharableSummary: '올바른 일반쓰레기 구분 배출이 재활용 선별률을 높이는 핵심이에요',
-    },
-  };
-
-  return presets[key];
-}
-
-function detectPresetFromFilename(fileName?: string): FallbackPresetKey | null {
-  if (!fileName) return null;
-  const name = fileName.toLowerCase();
-
-  if (/(우유|두유|주스팩|종이팩|milk|carton)/.test(name)) return 'paper_pack';
-  if (/(택배|박스|종이|서류|노트|책|신문|box|paper|cardboard|book)/.test(name)) return 'paper_box';
-  if (/(가구|의자|스툴|책상|선반|가전|스탠드|에어프라이|선풍기|드라이|노트북|키보드|stool|chair|lamp|desk|appliance|fan)/.test(name)) {
-    return 'furniture_appliance';
-  }
-  if (/(유리|소주|맥주|와인|병|glass|wine)/.test(name)) return 'glass';
-  if (/(캔|알루미늄|스텐|텀블러|철|통조림|can|metal|aluminum|tumbler|stainless)/.test(name)) {
-    return 'can';
-  }
-  if (/(비닐|봉지|과자|라면|뽁뽁이|에어캡|vinyl|pouch|plastic_bag)/.test(name)) return 'vinyl';
-  if (/(생수|페트|pet|water|bottle|삼다수)/.test(name)) return 'pet';
-  if (/(배달|용기|반찬|플라스틱|샴푸|세제|요거트|컵|plastic|container)/.test(name)) return 'plastic';
-  if (/(음식|영수증|도자기|머그|칫솔|일반|쓰레기|food|trash|ceramic|mug)/.test(name)) return 'general';
-
-  return null;
-}
-
-/**
- * Smart client-side visual & filename classification fallback.
- * Guarantees uninterrupted Screen 6 transition even when Gemini Vision API is unreachable or times out.
- */
-export async function analyzeImageSmartFallback(params: {
-  dataUrl: string;
-  fileName?: string;
-  district: string;
-}): Promise<ScanResult> {
-  const { dataUrl, fileName, district } = params;
-
-  let presetKey = detectPresetFromFilename(fileName);
-  if (!presetKey) {
-    const stats = await analyzeCanvasVisualStats(dataUrl);
-    if (stats.warmBrownRatio >= 0.24) {
-      presetKey = 'paper_box';
-    } else if (stats.greenBottleRatio >= 0.18) {
-      presetKey = 'glass';
-    } else if (stats.metallicGrayRatio >= 0.35 && stats.vividColorRatio < 0.1) {
-      presetKey = 'can';
-    } else if (stats.brightPaperRatio >= 0.58 && stats.vividColorRatio < 0.08) {
-      presetKey = 'paper_box';
-    } else if (stats.coolBlueCyanRatio >= 0.22) {
-      presetKey = 'pet';
-    } else if (stats.vividColorRatio >= 0.28) {
-      presetKey = 'plastic';
-    } else {
-      presetKey = 'pet';
-    }
-  }
-
-  const preset = buildFallbackPreset(presetKey, district);
+export function buildManualScanResult(
+  entry: ManualDisposalEntry,
+  district: string,
+  customImageUrl?: string,
+): ScanResult {
+  const imageUrl =
+    customImageUrl && customImageUrl.trim().length > 0
+      ? customImageUrl
+      : entry.imageUrl || '';
 
   return {
-    id: `scan-${Date.now()}`,
-    imageUrl: dataUrl,
-    item_name: preset.item_name,
-    material_type: preset.materialCategory,
-    materialCategory: preset.materialCategory,
-    subMaterialDetail: preset.subMaterialDetail,
-    isRecyclable: preset.isRecyclable,
-    disposal_type: preset.disposal_type,
-    confidence: preset.confidence,
-    fine_warning: preset.fine_warning,
-    ecoTip: preset.ecoTip,
-    steps: preset.steps,
-    reusable_suggestion: preset.reusable_suggestion,
-    eco_weight_kg: preset.eco_weight_kg,
-    estimated_value_krw: preset.estimated_value_krw,
-    sharableSummary: preset.sharableSummary,
+    id: `manual-${entry.id}-${Date.now()}`,
+    imageUrl,
+    item_name: entry.objectName,
+    step1_identifiedObject: entry.objectName,
+    step2_materialComposition: entry.materialComposition,
+    step3_disposalCategory: entry.disposalCategory,
+    material_type: entry.disposalCategory,
+    materialCategory: entry.disposalCategory,
+    subMaterialDetail: entry.materialComposition,
+    isRecyclable: entry.isRecyclable,
+    disposal_type: `${district} · ${entry.disposalLocation}`,
+    confidence: 100,
+    fine_warning: entry.fineWarning,
+    ecoTip: entry.ecoTip,
+    steps: entry.steps,
+    reusable_suggestion: entry.isSharable,
+    eco_weight_kg: entry.ecoWeightKg,
+    estimated_value_krw: entry.estimatedValueKrw,
+    sharableSummary: entry.sharableSummary,
     created_at: new Date().toISOString(),
+    scannedAt: Date.now(),
   };
 }
 
-// Legacy exports kept for compatibility
+// Legacy compatibility exports
 export const compressSourceToJpeg768 = compressSourceToJpeg640;
 export const compressImageFileToJpeg768 = compressImageFileToJpeg640;

@@ -19,9 +19,9 @@ import {
 import { MaterialCategory, ScanResult, ScreenId, UserProfile } from '../types';
 import { VISUAL_ASSETS } from '../data/mockVisuals';
 import {
-  captureVirtualPreviewFrame,
   compressImageFileToJpeg640,
   compressSourceToJpeg640,
+  readFileAsDataUrlPayload,
 } from '../utils/imageVision';
 
 export interface ImageAnalysisPayload {
@@ -46,6 +46,7 @@ interface LiveCameraScreenProps {
   onClose: () => void;
   onAnalyzeImage: (payload: ImageAnalysisPayload) => Promise<void>;
   onQuickClassifyResult: (result: ScanResult) => void;
+  onOpenManualPicker?: (notice?: string) => void;
 }
 
 export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
@@ -53,6 +54,7 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
   onClose,
   onAnalyzeImage,
   onQuickClassifyResult,
+  onOpenManualPicker,
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -145,18 +147,19 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
         await runWithScanAnimation(compressed);
         return;
       } catch {
-        const fallbackFrame = captureVirtualPreviewFrame();
-        await runWithScanAnimation(fallbackFrame);
-        return;
+        // Fall through to native camera chooser when canvas frame extraction fails
       }
     }
 
     // Stream inactive / permission denied on mobile & tablet -> trigger native camera/album chooser synchronously
     if (nativeCameraInputRef.current) {
       nativeCameraInputRef.current.click();
+    } else if (fileInputRef.current) {
+      fileInputRef.current.click();
     } else {
-      const fallbackFrame = captureVirtualPreviewFrame();
-      await runWithScanAnimation(fallbackFrame);
+      onOpenManualPicker?.(
+        '카메라를 사용할 수 없는 환경입니다. 사물 사진을 업로드하거나 아래에서 품목을 직접 선택해 주세요.',
+      );
     }
   };
 
@@ -166,17 +169,20 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
     if (!file || analyzing) return;
     setAnalyzing(true);
     try {
-      const compressed = await compressImageFileToJpeg640(file);
+      let compressed: ImageAnalysisPayload;
+      try {
+        compressed = await compressImageFileToJpeg640(file);
+      } catch {
+        compressed = await readFileAsDataUrlPayload(file);
+      }
       await Promise.all([
         new Promise<void>((resolve) => setTimeout(resolve, 800)),
         onAnalyzeImage(compressed),
       ]);
     } catch {
-      const fallbackFrame = captureVirtualPreviewFrame();
-      await Promise.all([
-        new Promise<void>((resolve) => setTimeout(resolve, 800)),
-        onAnalyzeImage({ ...fallbackFrame, fileName: file.name }),
-      ]);
+      onOpenManualPicker?.(
+        '선택한 이미지를 불러오지 못했습니다. 다른 사진으로 다시 시도하거나 아래에서 품목을 직접 선택해 주세요.',
+      );
     } finally {
       setAnalyzing(false);
     }
@@ -202,7 +208,7 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
     > = {
       pet: {
         item_name: qClean ? '투명 생수 페트병' : '오염된 페트병',
-        materialCategory: qClean ? '플라스틱류' : '음식물 쓰레기 및 일반쓰레기',
+        materialCategory: qClean ? '플라스틱류' : '일반쓰레기(종량제봉투)',
         subMaterialDetail: qClean
           ? '투명 페트병 (무색 단일 PET · 전용 수거함)'
           : '세척 불가 오염 용기 (일반쓰레기)',
@@ -225,7 +231,7 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
       },
       plastic: {
         item_name: qClean ? '플라스틱 배달용기' : '기름 오염 배달용기',
-        materialCategory: qClean ? '플라스틱류' : '음식물 쓰레기 및 일반쓰레기',
+        materialCategory: qClean ? '플라스틱류' : '일반쓰레기(종량제봉투)',
         subMaterialDetail: qClean
           ? '일반 플라스틱 (PP·PE · 일반 플라스틱함)'
           : '기름·양념 오염 용기 (일반쓰레기)',
@@ -248,7 +254,7 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
       },
       paper: {
         item_name: qClean ? '택배 종이박스' : '코팅 종이 · 영수증',
-        materialCategory: qClean ? '종이류' : '음식물 쓰레기 및 일반쓰레기',
+        materialCategory: qClean ? '종이류' : '일반쓰레기(종량제봉투)',
         subMaterialDetail: qClean
           ? '골판지 · 일반 종이류 (테이프·송장 제거)'
           : '코팅지 · 감열지 영수증 (일반쓰레기)',
@@ -269,7 +275,7 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
       },
       can: {
         item_name: qClean ? '알루미늄 음료 캔 · 고철류' : '이물질 오염 캔',
-        materialCategory: qClean ? '금속·캔·유리병류' : '음식물 쓰레기 및 일반쓰레기',
+        materialCategory: qClean ? '금속·캔·유리병류' : '일반쓰레기(종량제봉투)',
         subMaterialDetail: qClean
           ? '알루미늄·철 캔류 (금속 캔 전용 배출)'
           : '오염 금속 용기 (세척 후 배출 권장)',
@@ -290,7 +296,7 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
       },
       glass: {
         item_name: qClean ? '음료 · 주류 유리병' : '깨진 유리 · 도자기류',
-        materialCategory: qClean ? '금속·캔·유리병류' : '음식물 쓰레기 및 일반쓰레기',
+        materialCategory: qClean ? '금속·캔·유리병류' : '일반쓰레기(종량제봉투)',
         subMaterialDetail: qClean
           ? '유리병류 (음료·소주·소스병 · 전용함)'
           : '깨진 유리·도자기 (불연성 마대 / 일반쓰레기)',
@@ -311,7 +317,7 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
       },
       vinyl: {
         item_name: qClean ? '포장 비닐 · 에어캡(뽁뽁이)' : '음식물 오염 비닐봉지',
-        materialCategory: qClean ? '비닐류' : '음식물 쓰레기 및 일반쓰레기',
+        materialCategory: qClean ? '비닐류' : '일반쓰레기(종량제봉투)',
         subMaterialDetail: qClean
           ? '필름형 비닐 포장재 (비닐류 전용함)'
           : '세척 불가 오염 비닐 (일반쓰레기)',
@@ -331,9 +337,9 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
         imageUrl: VISUAL_ASSETS.basket,
       },
       furniture: {
-        item_name: '생활가구 · 소형가전 제품',
-        materialCategory: '음식물 쓰레기 및 일반쓰레기',
-        subMaterialDetail: '가구·대형폐기물·소형가전 (나눔 우선 · 전용함)',
+        item_name: '소형가전 · 생활가구 제품',
+        materialCategory: reusable ? '가구·대형폐기물' : '소형폐가전',
+        subMaterialDetail: '플라스틱·원목 외장 + 내부 전자기판/부속 복합재질',
         isRecyclable: true,
         disposal_type: `${profile.district} 소형가전 전용함 / 대형폐기물 신고`,
         fine_warning: '배터리·소형가전을 종량제 봉투에 버리면 화재 위험 및 과태료 10만 원이 부과됩니다.',
@@ -349,8 +355,8 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
       },
       general: {
         item_name: '복합재질 · 일반쓰레기',
-        materialCategory: '음식물 쓰레기 및 일반쓰레기',
-        subMaterialDetail: '재활용 불가 품목 (종량제 봉투 배출)',
+        materialCategory: '일반쓰레기(종량제봉투)',
+        subMaterialDetail: '분리 불가 다중·복합 재질 (재활용 불가)',
         isRecyclable: false,
         disposal_type: `${profile.district} 일반 종량제 봉투`,
         fine_warning: '칫솔·면도기·고무장갑·도자기·영수증 등 복합재질을 재활용함에 넣으면 과태료 대상이 될 수 있어요.',
@@ -372,12 +378,15 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
       id: `quick-${Date.now()}`,
       imageUrl: selected.imageUrl,
       item_name: selected.item_name,
+      step1_identifiedObject: selected.item_name,
+      step2_materialComposition: selected.subMaterialDetail,
+      step3_disposalCategory: selected.materialCategory,
       material_type: selected.materialCategory,
       materialCategory: selected.materialCategory,
       subMaterialDetail: selected.subMaterialDetail,
       isRecyclable: selected.isRecyclable,
       disposal_type: selected.disposal_type,
-      confidence: 95.4,
+      confidence: 100,
       fine_warning: selected.fine_warning,
       ecoTip: selected.ecoTip,
       steps: selected.steps,
@@ -481,13 +490,15 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
                   >
                     앨범에서 사진 선택
                   </button>
-                  <button
-                    type="button"
-                    onClick={() => runWithScanAnimation(captureVirtualPreviewFrame())}
-                    className="px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-[12px] font-bold cursor-pointer transition-colors"
-                  >
-                    샘플로 바로 체험
-                  </button>
+                  {onOpenManualPicker && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenManualPicker()}
+                      className="px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-[12px] font-bold cursor-pointer transition-colors"
+                    >
+                      품목 직접 선택
+                    </button>
+                  )}
                 </div>
               </div>
             ) : null}
@@ -695,12 +706,28 @@ export const DisposalDetailScreen: React.FC<DisposalDetailScreenProps> = ({
   }, [scanResult.id, scanResult.steps]);
 
   const completedCount = checkedSteps.filter(Boolean).length;
-  const primaryCategory = scanResult.materialCategory || scanResult.material_type || '분리배출 품목';
-  const subDetail = scanResult.subMaterialDetail || scanResult.disposal_type;
+  const identifiedObject = scanResult.step1_identifiedObject || scanResult.item_name;
+  const primaryCategory =
+    scanResult.step3_disposalCategory ||
+    scanResult.materialCategory ||
+    scanResult.material_type ||
+    '분리배출 품목';
+  const materialComposition =
+    scanResult.step2_materialComposition ||
+    scanResult.subMaterialDetail ||
+    scanResult.disposal_type;
   const isRecyclable =
     typeof scanResult.isRecyclable === 'boolean'
       ? scanResult.isRecyclable
       : !primaryCategory.includes('일반쓰레기');
+  const isManualSelection = scanResult.id.startsWith('manual-') || scanResult.id.startsWith('quick-');
+  const categoryBadgeStyle = primaryCategory.includes('일반쓰레기')
+    ? 'bg-[#FEF2F2] text-[#C83E3B] border border-[#FADBD9]'
+    : primaryCategory.includes('소형폐가전')
+      ? 'bg-[#EEF2FF] text-[#4338CA] border border-[#C7D2FE]'
+      : primaryCategory.includes('가구')
+        ? 'bg-[#FFF7ED] text-[#C2410C] border border-[#FED7AA]'
+        : 'bg-[#2D6A4F] text-white';
 
   const toggleStep = (idx: number) => {
     setCheckedSteps((prev) => prev.map((val, i) => (i === idx ? !val : val)));
@@ -754,12 +781,19 @@ export const DisposalDetailScreen: React.FC<DisposalDetailScreenProps> = ({
         {/* Scanned Image Card */}
         <div className="rounded-2xl bg-white border border-[#E5EBE7] overflow-hidden">
           <div className="relative h-[200px] bg-[#E8ECEA]">
-            <img
-              src={scanResult.imageUrl}
-              alt={scanResult.item_name}
-              referrerPolicy="no-referrer"
-              className="w-full h-full object-cover"
-            />
+            {scanResult.imageUrl ? (
+              <img
+                src={scanResult.imageUrl}
+                alt={identifiedObject}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <div className="w-full h-full bg-gradient-to-br from-[#EAF7F1] to-[#D7EDE2] flex flex-col items-center justify-center gap-2 text-[#0A6E4E]">
+                <Camera className="w-10 h-10 opacity-75" />
+                <span className="text-[13px] font-extrabold">직접 선택한 품목</span>
+              </div>
+            )}
             <button
               type="button"
               onClick={onRetake}
@@ -772,46 +806,48 @@ export const DisposalDetailScreen: React.FC<DisposalDetailScreenProps> = ({
             <div className="flex items-center gap-1.5 text-[12px] font-bold text-[#0A6E4E] min-w-0">
               <Sparkles className="w-4 h-4 shrink-0" />
               <span className="truncate">
-                AI 분석 완료 · {district ? `${district} 기준` : '우리 동네 기준'}
+                {isManualSelection ? '직접 선택 완료' : 'AI 3단계 비전 판독 완료'} ·{' '}
+                {district ? `${district} 기준` : '우리 동네 기준'}
               </span>
             </div>
             <span className="px-2.5 py-1 rounded-full bg-[#EAF7F1] text-[#0A6E4E] text-[12px] font-extrabold tabular-nums shrink-0">
-              신뢰도 {scanResult.confidence.toFixed(1)}%
+              {isManualSelection
+                ? '직접 선택'
+                : `신뢰도 ${Number(scanResult.confidence.toFixed(1))}%`}
             </span>
           </div>
         </div>
 
-        {/* Identified Item Card */}
+        {/* 1단계 사물 식별 + [분류] + [소재] Card */}
         <div className="rounded-2xl bg-white border border-[#E5EBE7] p-4">
-          <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span
-                className={`px-2.5 py-0.5 rounded-full text-[11.5px] font-extrabold ${
-                  primaryCategory.includes('일반쓰레기') || !isRecyclable
-                    ? 'bg-[#FEF2F2] text-[#C83E3B] border border-[#FADBD9]'
-                    : 'bg-[#2D6A4F] text-white'
-                }`}
-              >
-                {primaryCategory}
-              </span>
-              <span
-                className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                  isRecyclable
-                    ? 'bg-[#EAF7F1] text-[#0A6E4E]'
-                    : 'bg-[#FFF7ED] text-[#C2410C] border border-[#FED7AA]'
-                }`}
-              >
-                {isRecyclable ? '♻️ 재활용 가능' : '🗑️ 일반·전용 배출'}
-              </span>
-            </div>
+          <div className="text-[11.5px] font-bold text-[#0A6E4E] mb-1">
+            AI가 인식한 사물
+          </div>
+          <h2 className="text-[22px] font-extrabold text-[#141A17] leading-snug mb-2.5">
+            {identifiedObject}
+          </h2>
+
+          <div className="flex items-center gap-1.5 flex-wrap mb-2.5">
+            <span className={`px-2.5 py-1 rounded-full text-[12px] font-extrabold ${categoryBadgeStyle}`}>
+              분류: {primaryCategory}
+            </span>
+            <span
+              className={`px-2.5 py-1 rounded-full text-[11.5px] font-bold ${
+                isRecyclable
+                  ? 'bg-[#EAF7F1] text-[#0A6E4E]'
+                  : 'bg-[#FFF7ED] text-[#C2410C] border border-[#FED7AA]'
+              }`}
+            >
+              {isRecyclable ? '♻️ 분리·전용 배출' : '🗑️ 종량제 폐기'}
+            </span>
           </div>
 
-          <h2 className="text-[20px] font-extrabold text-[#141A17] mb-1.5">
-            {scanResult.item_name}
-          </h2>
-          <p className="text-[12.5px] font-semibold text-[#5C6660] mb-2.5">
-            세부 재질: {subDetail}
-          </p>
+          <div className="rounded-xl bg-[#F7F9F8] border border-[#E5EBE7] px-3 py-2.5 mb-2.5">
+            <div className="text-[11px] font-bold text-[#6B756F] mb-0.5">소재 · 재질 분석</div>
+            <p className="text-[13px] font-bold text-[#141A17] leading-snug">
+              소재: {materialComposition}
+            </p>
+          </div>
 
           <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#EAF7F1] text-[#0A6E4E] text-[12px] font-bold">
             <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
@@ -841,10 +877,10 @@ export const DisposalDetailScreen: React.FC<DisposalDetailScreenProps> = ({
           </div>
         )}
 
-        {/* Interactive 3-Step Checklist */}
+        {/* Interactive 3-Step Disposal Checklist */}
         <div className="rounded-2xl bg-white border border-[#E5EBE7] p-4">
           <div className="flex items-center justify-between mb-3">
-            <h3 className="text-[15.5px] font-extrabold text-[#141A17]">순서대로 실천해요</h3>
+            <h3 className="text-[16px] font-extrabold text-[#141A17]">어떻게 처리해서 버릴까요?</h3>
             <span className="text-[12.5px] font-bold text-[#0A6E4E] tabular-nums">
               {completedCount}/{scanResult.steps.length} 완료
             </span>
@@ -863,19 +899,27 @@ export const DisposalDetailScreen: React.FC<DisposalDetailScreenProps> = ({
                       : 'bg-[#F8FAF9] border-[#E5EBE7] hover:border-[#C2D1C9]'
                   }`}
                 >
+                  <span
+                    className={`w-6 h-6 rounded-full text-[12px] font-extrabold flex items-center justify-center shrink-0 ${
+                      checked
+                        ? 'bg-[#0A6E4E] text-white'
+                        : 'bg-[#E5EBE7] text-[#3E4943]'
+                    }`}
+                  >
+                    {idx + 1}
+                  </span>
+                  <span
+                    className={`flex-1 text-[13px] leading-snug ${
+                      checked ? 'line-through text-[#6B756F]' : 'text-[#141A17] font-semibold'
+                    }`}
+                  >
+                    {stepText}
+                  </span>
                   {checked ? (
                     <CheckCircle2 className="w-5 h-5 text-[#0A6E4E] shrink-0" />
                   ) : (
                     <Circle className="w-5 h-5 text-[#B4BFB9] shrink-0" />
                   )}
-                  <div className="text-[13px] leading-snug">
-                    <span className="font-extrabold text-[#0A6E4E] mr-1">
-                      Step {idx + 1}.
-                    </span>
-                    <span className={checked ? 'line-through text-[#6B756F]' : 'text-[#141A17] font-medium'}>
-                      {stepText}
-                    </span>
-                  </div>
                 </button>
               );
             })}

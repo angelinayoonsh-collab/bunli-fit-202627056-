@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createClient } from '@supabase/supabase-js';
-import { Bell, BellOff } from 'lucide-react';
+import { AlertCircle, Bell, BellOff, Camera, Search, X } from 'lucide-react';
 import {
   ChatMessage,
   ChatThread,
@@ -35,10 +35,12 @@ import {
   ImageAnalysisPayload,
 } from './components/CameraAndDetailScreens';
 import {
-  analyzeImageSmartFallback,
-  captureVirtualPreviewFrame,
+  MANUAL_DISPOSAL_CATALOG,
+  ManualDisposalEntry,
+  buildManualScanResult,
   compressImageFileToJpeg640,
   extractBase64Data,
+  readFileAsDataUrlPayload,
 } from './utils/imageVision';
 import { loadBeopjeongdongEntries } from './utils/beopjeongdong';
 import { getUserAvatar } from './utils/userAvatars';
@@ -344,6 +346,12 @@ export default function App() {
     return typeof stored === 'boolean' ? stored : true;
   });
   const [locationReturnScreen, setLocationReturnScreen] = useState<ScreenId>('home');
+  const [visionRecoveryState, setVisionRecoveryState] = useState<{
+    open: boolean;
+    message: string;
+    imageDataUrl?: string;
+  } | null>(null);
+  const [manualSearchQuery, setManualSearchQuery] = useState('');
 
   const navigateToScreen = useCallback(
     (nextScreen: ScreenId) => {
@@ -914,35 +922,55 @@ export default function App() {
     showToast('게시글이 삭제되었습니다.');
   };
 
-  // Unified AI Vision Analysis Pipeline (6s timeout + zero-error seamless smart fallback)
+  const completeScanAndOpenDetail = useCallback((scan: ScanResult) => {
+    const stampedScan: ScanResult = {
+      ...scan,
+      scannedAt: typeof scan.scannedAt === 'number' ? scan.scannedAt : Date.now(),
+    };
+    setActiveScanResult(stampedScan);
+    setScanBackTarget('home');
+    setScanHistory((prev) =>
+      pruneExpiredScanHistory([stampedScan, ...prev]).slice(0, 50),
+    );
+    setProfile((prev) => ({
+      ...prev,
+      aiScans: prev.aiScans + 1,
+      points: prev.points + 10,
+      circularTemp: Math.min(99.9, Number(((prev.circularTemp ?? 38.5) + 0.2).toFixed(1))),
+    }));
+    setVisionRecoveryState(null);
+    setScreen('disposal_detail');
+  }, []);
+
+  const handleSelectManualEntry = (entry: ManualDisposalEntry) => {
+    const manualScan = buildManualScanResult(
+      entry,
+      profile.district,
+      visionRecoveryState?.imageDataUrl,
+    );
+    completeScanAndOpenDetail(manualScan);
+  };
+
+  // Unified Real Gemini 3-Step Vision Analysis Pipeline (Zero fake PET bottle dummy fallback)
   const handleAnalyzeImage = async (
     input: File | ImageAnalysisPayload,
   ): Promise<void> => {
-    const completeWithScan = (scan: ScanResult) => {
-      const stampedScan: ScanResult = {
-        ...scan,
-        scannedAt: typeof scan.scannedAt === 'number' ? scan.scannedAt : Date.now(),
-      };
-      setActiveScanResult(stampedScan);
-      setScanBackTarget('home');
-      setScanHistory((prev) =>
-        pruneExpiredScanHistory([stampedScan, ...prev]).slice(0, 50),
-      );
-      setProfile((prev) => ({
-        ...prev,
-        aiScans: prev.aiScans + 1,
-        points: prev.points + 10,
-        circularTemp: Math.min(99.9, Number(((prev.circularTemp ?? 38.5) + 0.2).toFixed(1))),
-      }));
-      setScreen('disposal_detail');
-    };
-
     let compressed: ImageAnalysisPayload;
     if (input instanceof File) {
       try {
         compressed = await compressImageFileToJpeg640(input);
       } catch {
-        compressed = { ...captureVirtualPreviewFrame(), fileName: input.name };
+        try {
+          compressed = await readFileAsDataUrlPayload(input);
+        } catch {
+          setManualSearchQuery('');
+          setVisionRecoveryState({
+            open: true,
+            message:
+              '사진 파일을 읽지 못했습니다. 다른 사진으로 다시 촬영하거나 아래에서 품목을 직접 선택해 주세요.',
+          });
+          return;
+        }
       }
     } else {
       compressed = {
@@ -951,8 +979,19 @@ export default function App() {
       };
     }
 
+    const cleanBase64 = extractBase64Data(compressed.base64Data || compressed.dataUrl);
+    if (!cleanBase64 || cleanBase64.length < 20) {
+      setManualSearchQuery('');
+      setVisionRecoveryState({
+        open: true,
+        message:
+          '사물을 명확히 인식하지 못했습니다. 사물이 잘 보이게 다시 촬영하거나 아래에서 품목을 직접 선택해 주세요.',
+      });
+      return;
+    }
+
     const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 6000);
+    const timeoutId = setTimeout(() => controller.abort(), 25000);
 
     try {
       const res = await fetch('/api/vision/analyze', {
@@ -960,89 +999,112 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
         body: JSON.stringify({
-          imageBase64: extractBase64Data(compressed.base64Data || compressed.dataUrl),
+          imageBase64: cleanBase64,
           mimeType: compressed.mimeType || 'image/jpeg',
           district: profile.district,
         }),
       });
       clearTimeout(timeoutId);
 
-      if (res.ok) {
-        const data = (await res.json().catch(() => null)) as {
-          isObject?: boolean;
-          itemName?: string;
-          materialCategory?: ScanResult['materialCategory'];
-          subMaterialDetail?: string;
-          isRecyclable?: boolean;
-          disposalSteps?: string[];
-          ecoTip?: string;
-          confidence?: number;
-          sharableValue?: {
-            isSharable?: boolean;
-            estimatedValueKrw?: number;
-            ecoWeightKg?: number;
-            summary?: string;
-          };
-        } | null;
+      const data = (await res.json().catch(() => null)) as {
+        isObject?: boolean;
+        nonObjectReason?: string;
+        step1_identifiedObject?: string;
+        step2_materialComposition?: string;
+        step3_disposalCategory?: ScanResult['materialCategory'];
+        disposalLocation?: string;
+        isRecyclable?: boolean;
+        howToDisposeSteps?: string[];
+        ecoTip?: string;
+        confidenceScore?: number;
+        sharableValue?: {
+          isSharable?: boolean;
+          estimatedValueKrw?: number;
+          ecoWeightKg?: number;
+          summary?: string;
+        };
+        error?: string;
+      } | null;
 
-        if (
-          data &&
-          data.isObject !== false &&
-          data.itemName &&
-          data.materialCategory &&
-          Array.isArray(data.disposalSteps) &&
-          data.disposalSteps.length > 0
-        ) {
-          const subDetail = data.subMaterialDetail || data.materialCategory;
-          const isRecyclable =
-            typeof data.isRecyclable === 'boolean'
-              ? data.isRecyclable
-              : !data.materialCategory.includes('일반쓰레기');
+      if (
+        res.ok &&
+        data &&
+        data.isObject !== false &&
+        data.step1_identifiedObject &&
+        data.step2_materialComposition &&
+        data.step3_disposalCategory &&
+        Array.isArray(data.howToDisposeSteps) &&
+        data.howToDisposeSteps.length > 0
+      ) {
+        const step1Name = data.step1_identifiedObject.trim();
+        const step2Material = data.step2_materialComposition.trim();
+        const step3Category = data.step3_disposalCategory;
+        const isRecyclable =
+          typeof data.isRecyclable === 'boolean'
+            ? data.isRecyclable
+            : !step3Category.includes('일반쓰레기');
+        const disposalLoc = data.disposalLocation?.trim() || step2Material;
+        const confidenceScore =
+          typeof data.confidenceScore === 'number' && Number.isFinite(data.confidenceScore)
+            ? Math.min(99.9, Math.max(50, data.confidenceScore))
+            : 88.5;
 
-          const geminiScan: ScanResult = {
-            id: `scan-${Date.now()}`,
-            imageUrl: compressed.dataUrl,
-            item_name: data.itemName,
-            material_type: data.materialCategory,
-            materialCategory: data.materialCategory,
-            subMaterialDetail: subDetail,
-            isRecyclable,
-            disposal_type: `${profile.district} · ${subDetail}`,
-            confidence: typeof data.confidence === 'number' ? data.confidence : 95.8,
-            fine_warning:
-              data.ecoTip ||
-              '내용물을 비우지 않거나 다른 재질과 혼합 배출 시 과태료가 부과될 수 있어요.',
-            ecoTip: data.ecoTip || undefined,
-            steps: data.disposalSteps.slice(0, 3),
-            reusable_suggestion: Boolean(data.sharableValue?.isSharable),
-            eco_weight_kg:
-              typeof data.sharableValue?.ecoWeightKg === 'number'
-                ? data.sharableValue.ecoWeightKg
-                : 0.4,
-            estimated_value_krw:
-              typeof data.sharableValue?.estimatedValueKrw === 'number'
-                ? data.sharableValue.estimatedValueKrw
-                : 0,
-            sharableSummary: data.sharableValue?.summary || undefined,
-            created_at: new Date().toISOString(),
-            scannedAt: Date.now(),
-          };
+        const geminiScan: ScanResult = {
+          id: `scan-${Date.now()}`,
+          imageUrl: compressed.dataUrl,
+          item_name: step1Name,
+          step1_identifiedObject: step1Name,
+          step2_materialComposition: step2Material,
+          step3_disposalCategory: step3Category,
+          material_type: step3Category,
+          materialCategory: step3Category,
+          subMaterialDetail: step2Material,
+          isRecyclable,
+          disposal_type: `${profile.district} · ${disposalLoc}`,
+          confidence: confidenceScore,
+          fine_warning:
+            data.ecoTip ||
+            '내용물을 비우지 않거나 다른 재질과 혼합 배출 시 과태료가 부과될 수 있어요.',
+          ecoTip: data.ecoTip || undefined,
+          steps: data.howToDisposeSteps.slice(0, 3),
+          reusable_suggestion: Boolean(data.sharableValue?.isSharable),
+          eco_weight_kg:
+            typeof data.sharableValue?.ecoWeightKg === 'number'
+              ? data.sharableValue.ecoWeightKg
+              : 0.4,
+          estimated_value_krw:
+            typeof data.sharableValue?.estimatedValueKrw === 'number'
+              ? data.sharableValue.estimatedValueKrw
+              : 0,
+          sharableSummary: data.sharableValue?.summary || undefined,
+          created_at: new Date().toISOString(),
+          scannedAt: Date.now(),
+        };
 
-          completeWithScan(geminiScan);
-          return;
-        }
+        completeScanAndOpenDetail(geminiScan);
+        return;
       }
+
+      setManualSearchQuery('');
+      setVisionRecoveryState({
+        open: true,
+        message:
+          data?.nonObjectReason && data.nonObjectReason.trim().length > 0
+            ? `${data.nonObjectReason.trim()} 사물이 잘 보이게 다시 촬영하거나 아래에서 품목을 직접 선택해 주세요.`
+            : data?.error ||
+              '사물을 명확히 인식하지 못했습니다. 사물이 잘 보이게 다시 촬영하거나 아래에서 품목을 직접 선택해 주세요.',
+        imageDataUrl: compressed.dataUrl,
+      });
     } catch {
       clearTimeout(timeoutId);
+      setManualSearchQuery('');
+      setVisionRecoveryState({
+        open: true,
+        message:
+          '사물을 명확히 인식하지 못했습니다. 사물이 잘 보이게 다시 촬영하거나 아래에서 품목을 직접 선택해 주세요.',
+        imageDataUrl: compressed.dataUrl,
+      });
     }
-
-    // Immediate smart client-side fallback when Gemini API is unavailable/delayed/unparsable
-    const fallbackScan = await analyzeImageSmartFallback({
-      dataUrl: compressed.dataUrl,
-      fileName: compressed.fileName,
-      district: profile.district,
-    });
-    completeWithScan(fallbackScan);
   };
 
   const handleHomeAlbumUpload = async (file: File) => {
@@ -1431,23 +1493,15 @@ export default function App() {
             profile={profile}
             onClose={() => setScreen('home')}
             onAnalyzeImage={handleAnalyzeImage}
-            onQuickClassifyResult={(result) => {
-              const stampedResult: ScanResult = {
-                ...result,
-                scannedAt: typeof result.scannedAt === 'number' ? result.scannedAt : Date.now(),
-              };
-              setActiveScanResult(stampedResult);
-              setScanBackTarget('home');
-              setScanHistory((prev) =>
-                pruneExpiredScanHistory([stampedResult, ...prev]).slice(0, 50),
-              );
-              setProfile((prev) => ({
-                ...prev,
-                aiScans: prev.aiScans + 1,
-                points: prev.points + 10,
-                circularTemp: Math.min(99.9, Number(((prev.circularTemp ?? 38.5) + 0.2).toFixed(1))),
-              }));
-              setScreen('disposal_detail');
+            onQuickClassifyResult={completeScanAndOpenDetail}
+            onOpenManualPicker={(notice) => {
+              setManualSearchQuery('');
+              setVisionRecoveryState({
+                open: true,
+                message:
+                  notice ||
+                  '사물을 직접 선택하면 우리 동네 기준 분리배출 방법을 바로 안내해 드릴게요.',
+              });
             }}
           />
         )}
@@ -1751,6 +1805,113 @@ export default function App() {
                     <p className="text-[12px] text-[#5C6660] leading-relaxed">{n.body}</p>
                   </button>
                 ))}
+              </div>
+            </div>
+          </div>
+        )}
+        {/* Vision Recognition Recovery / Manual Item Picker Modal */}
+        {visionRecoveryState?.open && (
+          <div className="absolute inset-0 z-50 bg-black/55 backdrop-blur-[1px] flex items-end justify-center">
+            <div className="w-full bg-white rounded-t-3xl p-5 shadow-2xl max-h-[85%] flex flex-col">
+              <div className="flex items-start justify-between gap-3 mb-3 shrink-0">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-full bg-[#FFF7ED] text-[#EA580C] flex items-center justify-center shrink-0 mt-0.5">
+                    <AlertCircle className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="text-[15.5px] font-extrabold text-[#141A17] leading-snug">
+                      품목 직접 선택 또는 다시 촬영
+                    </h3>
+                    <p className="text-[12.5px] text-[#5C6660] leading-relaxed mt-0.5">
+                      {visionRecoveryState.message}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setVisionRecoveryState(null)}
+                  aria-label="닫기"
+                  className="w-8 h-8 flex items-center justify-center text-[#5C6660] cursor-pointer shrink-0"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {visionRecoveryState.imageDataUrl && (
+                <div className="mb-3 rounded-2xl border border-[#E5EBE7] bg-[#F7F9F8] p-2 flex items-center gap-3 shrink-0">
+                  <img
+                    src={visionRecoveryState.imageDataUrl}
+                    alt="촬영한 이미지"
+                    className="w-12 h-12 rounded-xl object-cover shrink-0 bg-[#E8ECEA]"
+                  />
+                  <div className="text-[12px] text-[#5C6660] leading-snug">
+                    방금 촬영한 사진과 함께 아래에서 품목을 고르면 바로 분리배출 방법을 확인할 수 있어요.
+                  </div>
+                </div>
+              )}
+
+              <div className="relative mb-3 shrink-0">
+                <Search className="w-4 h-4 text-[#8C9690] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={manualSearchQuery}
+                  onChange={(e) => setManualSearchQuery(e.target.value)}
+                  placeholder="품목명 검색 (예: 마우스, 충전기, 페트병, 종이박스)"
+                  className="w-full h-10 pl-9 pr-3 rounded-xl border border-[#DCE3DF] bg-[#F7F9F8] text-[13px] font-medium text-[#141A17] placeholder:text-[#8C9690] focus:outline-none focus:border-[#0A6E4E]"
+                />
+              </div>
+
+              <div className="overflow-y-auto space-y-2 pr-1 flex-1">
+                {MANUAL_DISPOSAL_CATALOG.filter((entry) => {
+                  const q = manualSearchQuery.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    entry.objectName.toLowerCase().includes(q) ||
+                    entry.keywords.toLowerCase().includes(q) ||
+                    entry.disposalCategory.toLowerCase().includes(q) ||
+                    entry.materialComposition.toLowerCase().includes(q)
+                  );
+                }).map((entry) => (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    onClick={() => handleSelectManualEntry(entry)}
+                    className="w-full text-left p-3 rounded-2xl border border-[#E5EBE7] bg-white hover:border-[#0A6E4E] hover:bg-[#F2FAF6] transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <span className="text-[13.5px] font-extrabold text-[#141A17]">
+                        {entry.objectName}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-[#EAF7F1] text-[#0A6E4E] text-[11px] font-bold shrink-0">
+                        {entry.disposalCategory}
+                      </span>
+                    </div>
+                    <p className="text-[11.5px] text-[#5C6660] truncate">
+                      소재: {entry.materialComposition}
+                    </p>
+                  </button>
+                ))}
+              </div>
+
+              <div className="pt-3 mt-3 border-t border-[#E5EBE7] grid grid-cols-2 gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setVisionRecoveryState(null)}
+                  className="h-11 rounded-xl border border-[#DCE3DF] bg-white text-[#141A17] font-bold text-[13.5px] cursor-pointer"
+                >
+                  닫기
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVisionRecoveryState(null);
+                    setScreen('camera');
+                  }}
+                  className="h-11 rounded-xl bg-[#0A6E4E] hover:bg-[#085C41] text-white font-bold text-[13.5px] flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Camera className="w-4 h-4" />
+                  <span>다시 촬영하기</span>
+                </button>
               </div>
             </div>
           </div>

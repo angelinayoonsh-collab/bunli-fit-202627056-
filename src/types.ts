@@ -21,10 +21,14 @@ export type ListingCategory = '무료나눔' | '알뜰판매' | '구함';
 export type HousingType = '아파트 · 오피스텔' | '빌라 · 단독 · 원룸';
 
 export type MaterialCategory =
+  | '소형폐가전'
   | '종이류'
   | '플라스틱류'
   | '비닐류'
   | '금속·캔·유리병류'
+  | '의류·원단'
+  | '가구·대형폐기물'
+  | '일반쓰레기(종량제봉투)'
   | '음식물 쓰레기 및 일반쓰레기';
 
 // Exact PostgreSQL `listings` table schema
@@ -67,6 +71,9 @@ export interface ScanResult {
   id: string;
   imageUrl: string;
   item_name: string;
+  step1_identifiedObject?: string;
+  step2_materialComposition?: string;
+  step3_disposalCategory?: string;
   material_type?: string;
   materialCategory?: MaterialCategory;
   subMaterialDetail?: string;

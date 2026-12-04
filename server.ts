@@ -2,7 +2,7 @@ import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
 dotenv.config();
 
@@ -30,14 +30,17 @@ function getAiClient() {
 }
 
 const VALID_MATERIAL_CATEGORIES = new Set([
+  '소형폐가전',
   '종이류',
   '플라스틱류',
   '비닐류',
   '금속·캔·유리병류',
-  '음식물 쓰레기 및 일반쓰레기',
+  '의류·원단',
+  '가구·대형폐기물',
+  '일반쓰레기(종량제봉투)',
 ]);
 
-// Gemini Vision API endpoint for waste & reusable item analysis
+// Gemini Vision API endpoint for 3-step waste & reusable item analysis
 app.post('/api/vision/analyze', async (req, res) => {
   try {
     const { imageBase64, mimeType = 'image/jpeg', district = '인천 미추홀구 용현동' } = req.body ?? {};
@@ -61,106 +64,148 @@ app.post('/api/vision/analyze', async (req, res) => {
       });
     }
 
-    const systemInstruction = `당신은 대한민국 우리 동네(${district}) 기준 분리배출 및 자원순환 정밀 판독 전문가 '분리핏 AI'입니다.
-반드시 업로드된 이미지의 실제 시각적 특징(표면 광택, 재질 질감, 투명도, 굴절·반사, 형태, 라벨·인쇄·섬유 결 등)을 면밀히 관찰한 뒤, 절대 플라스틱으로 일괄 추측하지 말고 아래 [5대 핵심 분리배출 분류 체계] 중 가장 정확한 단 1가지 materialCategory로 판정하세요.
+    const systemInstruction = `당신은 대한민국 우리 동네(${district}) 기준 분리배출 및 자원순환 정밀 판독 AI '분리핏 비전'입니다.
+어떠한 선입견이나 기본값(예: 페트병으로 퉁치기) 없이, 오직 첨부된 실제 이미지의 형태·부품·광택·질감·라벨·전선/배터리 유무를 시각적으로 관찰하여 반드시 다음 [3단계 추론 순서]로 분석하세요.
 
-[5대 핵심 분리배출 분류 체계 — 반드시 아래 5개 문자열 중 정확히 1개만 선택]
-1. "종이류": 골판지 택배박스, 종이상자, 신문지, 책, 노트, 종이쇼핑백, 종이컵, 우유·주스 종이팩 등.
-   - 주의: 우유팩·두유팩은 subMaterialDetail에 "종이팩 (우유·주스팩)"으로 구분하여 일반 폐지와 섞지 않도록 안내.
-   - 예외: 비닐 코팅된 전단지, 감열지 영수증, 기름이나 음식물에 심하게 젖고 오염된 종이는 재활용이 불가하므로 반드시 "음식물 쓰레기 및 일반쓰레기"로 분류!
-2. "플라스틱류": 투명 생수·음료 페트병, 일반 플라스틱 용기, 세제통, 샴푸통, 배달용기, 반찬통, 요거트병 등.
-   - 핵심 구분: subMaterialDetail과 disposalSteps에서 반드시 [투명 페트병(무색 단일 PET)]과 [일반 플라스틱(PP·PE·PS·유색)]의 배출 방법 차이를 명확히 구분해 안내!
-   - 예외: 세척 불가능할 정도로 붉은 양념·기름때가 심하게 착색·오염된 배달용기는 "음식물 쓰레기 및 일반쓰레기"로 분류!
-3. "비닐류": 과자봉지, 라면봉지, 일회용 비닐봉투, 택배 포장 비닐, 에어캡(뽁뽁이), 라벨 비닐 등. (단, 씻어내지 못할 정도로 음식물·기름이 묻었으면 일반쓰레기 안내)
-4. "금속·캔·유리병류": 알루미늄·철 음료 캔, 통조림 캔, 다 비운 부탄가스 캔, 스테인리스 텀블러·금속 식기, 음료·주류·소스 유리병 등.
-   - 핵심 구분: subMaterialDetail과 disposalSteps에서 [금속·캔류]인지 [유리병]인지 명확히 구분하여 안내!
-   - 예외: 깨진 유리, 거울, 도자기(머그컵·접시), 내열유리는 재활용 불가하므로 반드시 "음식물 쓰레기 및 일반쓰레기"로 분류!
-5. "음식물 쓰레기 및 일반쓰레기": 음식물 잔여물, 과일 껍질, 치킨 뼈·달걀 껍데기, 심하게 오염된 용기, 복합재질(칫솔, 면도기, 프링글스 통, 알약 PTP 포장재, 감열지 영수증, 코팅 종이, 고무장갑·슬리퍼, 스티로폼 과일 포장망), 도자기·거울·깨진 유리, 그리고 가구·대형폐기물·소형가전·폐건전지 등 일반/전용 배출 및 나눔이 우선 검토되어야 하는 품목. (소형가전·폐건전지는 폐기 시 전용 수거함, 가구는 대형폐기물 신고 또는 동네 나눔 우선 권장을 subMaterialDetail과 disposalSteps에 명확히 적기)
+[1단계: 사물 이름 정확 식별 (step1_identifiedObject)]
+- 사진 속 중심 피사체가 무엇인지 가장 먼저 구체적인 일상 한국어 명칭으로 식별하세요.
+- 예: "무선 컴퓨터 마우스", "유선 이어폰", "스마트폰 충전 어댑터", "종이 택배 상자", "알루미늄 음료 캔", "스테인리스 텀블러", "투명 생수 페트병", "과자 비닐봉지", "도자기 머그컵", "원목 스툴 의자".
+- 전자기기·컴퓨터 주변기기·소형가전을 절대 페트병이나 단순 플라스틱 용기로 오인하지 마세요.
 
-사물이 정면이 아닌 측면·위에서 내려다본 각도·기울어진 각도로 촬영되었더라도 시각적 재질 단서를 끝까지 분석해 정확하게 판독하세요.`;
+[2단계: 소재·재질 구성 분석 (step2_materialComposition)]
+- 1단계에서 식별한 사물이 실제로 어떤 재료로 만들어졌는지 구체적으로 기술하세요.
+- 예: 무선 마우스 -> "ABS 플라스틱 외장 + 내부 전자기판 및 배터리 복합재질", 택배 상자 -> "골판지(종이)", 생수병 -> "무색 단일 PET".
 
-    const prompt = `첨부 이미지를 시각적으로 정밀 분석하여 아래 JSON 스키마에 맞춰 응답하세요.
-- isObject: 분리배출 또는 동네 나눔 대상 '사물'이면 true. 사람 얼굴·셀카·빈 벽·천장·완전한 암흑 등 사물을 전혀 식별할 수 없을 때만 false.
-- nonObjectReason: isObject가 false일 때만 재촬영 안내 문구 작성, true면 "".
-- itemName: 슬래시(/) 없이 사물 본연의 정확한 한국어 품목명 (예: "골판지 택배 종이박스", "투명 생수 페트병", "일회용 플라스틱 배달용기", "알루미늄 음료 캔", "투명 소주 유리병", "과자 포장 비닐봉지", "도자기 머그컵", "원목 스툴 의자", "소형 선풍기").
-- materialCategory: 반드시 ["종이류", "플라스틱류", "비닐류", "금속·캔·유리병류", "음식물 쓰레기 및 일반쓰레기"] 중 정확히 1개만 입력.
-- subMaterialDetail: 세부 재질 및 배출 구분 한 줄 (예: "투명 페트병 (무색 PET · 전용 수거함)", "일반 플라스틱 (PP · 일반 플라스틱함)", "골판지 · 일반 종이류", "종이팩 (우유·주스팩 · 전용함)", "알루미늄·철 캔류", "음료·소스 유리병", "포장 비닐·에어캡", "가구·소형가전 (나눔 우선 · 전용함/대형폐기물)", "복합재질 / 재활용 불가 일반쓰레기").
-- isRecyclable: 재활용 분리수거함 또는 소형가전 전용함 배출·나눔 가능 품목이면 true, 오염·복합재질·도자기·깨진 유리·음식물 일반쓰레기 대상이면 false.
-- disposalSteps: "${district}" 기준 실제 실천 순서 3단계 배열 (정확히 3개의 구체적 한국어 문장). 투명 페트병이면 '라벨 제거·압착·뚜껑 닫고 전용함'을, 일반 플라스틱이면 '세척·라벨 제거 후 일반 플라스틱함'을, 종이류면 '테이프·송장 제거 후 펼치기'를, 금속/유리병이면 각각의 올바른 배출법을, 가구·소형가전이면 나눔 우선 확인·전용함 또는 대형폐기물 신청을 반영하세요.
-- ecoTip: 분리배출 주의사항, 과태료 예방 또는 환경 절감 팁 1~2문장.
-- confidence: 판독 신뢰도 (88.0 ~ 99.6 숫자).
+[3단계: 한국 분리배출 분류 및 구체적 처리 방법 도출 (step3_disposalCategory, howToDisposeSteps)]
+반드시 아래 8개 카테고리 중 가장 정확한 단 1개를 선택하세요:
+1. "소형폐가전": 마우스, 키보드, 충전기, 이어폰, 선풍기, 헤어드라이어, 전기포트 등 전선·배터리·회로기판이 들어간 모든 전자제품. (플라스틱 재질 겉면을 가졌더라도 절대 일반 플라스틱 수거함 배출 금지! 소형폐가전 전용 수거함 또는 주민센터 배출)
+2. "종이류": 골판지 택배 상자, 종이상자, 책, 신문지, 노트, 종이쇼핑백, 우유·주스 종이팩. (단, 코팅지·영수증·기름 오염 종이는 일반쓰레기(종량제봉투))
+3. "플라스틱류": 투명 생수·음료 페트병(무색 단일 PET) 및 일반 플라스틱 생활용기·배달용기(PP·PE·PS). (투명 페트병과 일반 플라스틱을 명확히 구분해 안내)
+4. "비닐류": 과자봉지, 라면봉지, 포장 비닐, 에어캡(뽁뽁이), 라벨 비닐.
+5. "금속·캔·유리병류": 알루미늄·철 캔, 부탄가스 캔, 스테인리스 식기/텀블러, 음료·주류 유리병. (도자기·거울·깨진 유리는 일반쓰레기(종량제봉투))
+6. "의류·원단": 헌 옷, 에코백, 수건, 커튼, 가방·신발 등 의류수거함 또는 나눔 대상.
+7. "가구·대형폐기물": 의자, 책상, 서랍장, 대형 가전 등 지자체 대형폐기물 신고 또는 동네 나눔 권장 품목.
+8. "일반쓰레기(종량제봉투)": 복합재질(칫솔, 면도기, 알약 PTP), 도자기 머그컵·접시, 깨진 유리, 감열지 영수증, 세척 불가 오염 용기, 음식물.
+
+confidenceScore는 이미지의 선명도, 피사체 가시성, 식별 확신도에 따라 65~99 사이의 실제 정수/소수로 동적으로 산출하세요 (항상 같은 숫자 금지).`;
+
+    const prompt = `첨부된 이미지를 [1단계 사물 식별 -> 2단계 소재 분석 -> 3단계 분리배출 분류 및 처리 방법] 순서로 정밀 판독하고 JSON으로 응답하세요.
+- isObject: 분리배출 또는 나눔 대상 사물이 화면에 보이면 true. 완전히 빈 벽·암흑·아무 사물도 없는 상태면 false.
+- nonObjectReason: isObject가 false일 때만 재촬영 안내 문구, true면 "".
+- step1_identifiedObject: 1단계로 식별한 정확한 사물 이름 (예: "무선 컴퓨터 마우스").
+- step2_materialComposition: 2단계로 분석한 실제 소재 구성 (예: "ABS 플라스틱 외장 + 내부 전자기판 및 배터리 복합재질").
+- step3_disposalCategory: 반드시 ["소형폐가전", "종이류", "플라스틱류", "비닐류", "금속·캔·유리병류", "의류·원단", "가구·대형폐기물", "일반쓰레기(종량제봉투)"] 중 정확히 1개.
+- disposalLocation: "${district}" 기준 실제 배출 장소 한 줄 요약 (예: "소형폐가전 전용 수거함 또는 동 주민센터", "투명 페트병 전용 수거함", "일반 종량제 봉투").
+- isRecyclable: 재활용 분리수거함·전용함 배출 또는 나눔이 가능한 품목이면 true, 종량제 봉투 폐기 대상이면 false.
+- howToDisposeSteps: 버리기 전에 실제로 해야 할 구체적인 행동 3단계 배열 (예: 무선 마우스면 ["건전지(배터리) 분리 후 폐건전지함에 별도 배출", "플라스틱 외관이라도 내부 기판 때문에 일반 플라스틱 수거함 배출 불가", "아파트 단지 내 소형폐가전 수거함 또는 동 주민센터에 무료 배출"]).
+- ecoTip: 과태료 예방 및 분리배출 핵심 주의사항 1~2문장.
+- confidenceScore: 이미지 선명도·식별 확신도에 따른 동적 신뢰도 점수 (65 ~ 99).
 - sharableValue:
-  - isSharable: 오염·파손 없는 생활용품·가전·가구·식기 등으로 동네 이웃 나눔·알뜰판매가 가능하면 true, 1회용 쓰레기/폐용기면 false.
-  - estimatedValueKrw: 나눔·판매 가능 시 예상 가치(원, 0 또는 1000~30000), 불가 시 0.
-  - ecoWeightKg: 절감 폐기물 무게(kg, 0.1 ~ 8.0).
+  - isSharable: 정상 작동하거나 깨끗해 동네 나눔·판매가 가능하면 true, 일회용/폐기물이면 false.
+  - estimatedValueKrw: 나눔·판매 가능 시 예상 가치(원, 0 또는 1000~30000).
+  - ecoWeightKg: 자원순환 절감 무게(kg, 0.1 ~ 8.0).
   - summary: 나눔 가치 또는 환경 절감 한 줄 요약.`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-2.5-flash',
-      contents: {
-        parts: [
-          {
-            inlineData: {
-              mimeType: safeMimeType,
-              data: cleanBase64,
-            },
+    const visionContents = {
+      parts: [
+        {
+          inlineData: {
+            mimeType: safeMimeType,
+            data: cleanBase64,
           },
-          { text: prompt },
-        ],
-      },
-      config: {
-        systemInstruction,
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            isObject: { type: Type.BOOLEAN },
-            nonObjectReason: { type: Type.STRING },
-            itemName: { type: Type.STRING },
-            materialCategory: {
-              type: Type.STRING,
-              enum: [
-                '종이류',
-                '플라스틱류',
-                '비닐류',
-                '금속·캔·유리병류',
-                '음식물 쓰레기 및 일반쓰레기',
-              ],
-            },
-            subMaterialDetail: { type: Type.STRING },
-            isRecyclable: { type: Type.BOOLEAN },
-            disposalSteps: {
-              type: Type.ARRAY,
-              items: { type: Type.STRING },
-            },
-            ecoTip: { type: Type.STRING },
-            confidence: { type: Type.NUMBER },
-            sharableValue: {
-              type: Type.OBJECT,
-              properties: {
-                isSharable: { type: Type.BOOLEAN },
-                estimatedValueKrw: { type: Type.NUMBER },
-                ecoWeightKg: { type: Type.NUMBER },
-                summary: { type: Type.STRING },
-              },
-              required: ['isSharable', 'estimatedValueKrw', 'ecoWeightKg', 'summary'],
-            },
-          },
-          required: [
-            'isObject',
-            'nonObjectReason',
-            'itemName',
-            'materialCategory',
-            'subMaterialDetail',
-            'isRecyclable',
-            'disposalSteps',
-            'ecoTip',
-            'confidence',
-            'sharableValue',
+        },
+        { text: prompt },
+      ],
+    };
+
+    const visionSchema = {
+      type: Type.OBJECT,
+      properties: {
+        isObject: { type: Type.BOOLEAN },
+        nonObjectReason: { type: Type.STRING },
+        step1_identifiedObject: { type: Type.STRING },
+        step2_materialComposition: { type: Type.STRING },
+        step3_disposalCategory: {
+          type: Type.STRING,
+          enum: [
+            '소형폐가전',
+            '종이류',
+            '플라스틱류',
+            '비닐류',
+            '금속·캔·유리병류',
+            '의류·원단',
+            '가구·대형폐기물',
+            '일반쓰레기(종량제봉투)',
           ],
         },
+        disposalLocation: { type: Type.STRING },
+        isRecyclable: { type: Type.BOOLEAN },
+        howToDisposeSteps: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+        },
+        ecoTip: { type: Type.STRING },
+        confidenceScore: { type: Type.NUMBER },
+        sharableValue: {
+          type: Type.OBJECT,
+          properties: {
+            isSharable: { type: Type.BOOLEAN },
+            estimatedValueKrw: { type: Type.NUMBER },
+            ecoWeightKg: { type: Type.NUMBER },
+            summary: { type: Type.STRING },
+          },
+          required: ['isSharable', 'estimatedValueKrw', 'ecoWeightKg', 'summary'],
+        },
       },
-    });
+      required: [
+        'isObject',
+        'nonObjectReason',
+        'step1_identifiedObject',
+        'step2_materialComposition',
+        'step3_disposalCategory',
+        'disposalLocation',
+        'isRecyclable',
+        'howToDisposeSteps',
+        'ecoTip',
+        'confidenceScore',
+        'sharableValue',
+      ],
+    };
+
+    const callVisionModel = async (
+      modelName: string,
+      useThinkingLow: boolean,
+      timeoutMs: number,
+    ) => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        return await ai.models.generateContent({
+          model: modelName,
+          contents: visionContents,
+          config: {
+            abortSignal: controller.signal,
+            systemInstruction,
+            ...(useThinkingLow ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
+            responseMimeType: 'application/json',
+            responseSchema: visionSchema,
+          },
+        });
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    let response;
+    try {
+      response = await callVisionModel('gemini-4-hydrogen', true, 11000);
+    } catch (primaryErr) {
+      console.warn(
+        '[Vision API] Primary model gemini-4-hydrogen unavailable/timed out, retrying with gemini-3.1-flash-lite:',
+        primaryErr instanceof Error ? primaryErr.message : primaryErr,
+      );
+      response = await callVisionModel('gemini-3.1-flash-lite', false, 12000);
+    }
 
     const rawText = (response.text ?? '').trim();
     if (!rawText) {
@@ -170,13 +215,14 @@ app.post('/api/vision/analyze', async (req, res) => {
     const parsed = JSON.parse(rawText) as {
       isObject?: boolean;
       nonObjectReason?: string;
-      itemName?: string;
-      materialCategory?: string;
-      subMaterialDetail?: string;
+      step1_identifiedObject?: string;
+      step2_materialComposition?: string;
+      step3_disposalCategory?: string;
+      disposalLocation?: string;
       isRecyclable?: boolean;
-      disposalSteps?: string[];
+      howToDisposeSteps?: string[];
       ecoTip?: string;
-      confidence?: number;
+      confidenceScore?: number;
       sharableValue?: {
         isSharable?: boolean;
         estimatedValueKrw?: number;
@@ -190,14 +236,15 @@ app.post('/api/vision/analyze', async (req, res) => {
     }
 
     if (
-      !parsed.itemName ||
-      !parsed.materialCategory ||
-      !VALID_MATERIAL_CATEGORIES.has(parsed.materialCategory) ||
-      !Array.isArray(parsed.disposalSteps) ||
-      parsed.disposalSteps.length === 0
+      !parsed.step1_identifiedObject ||
+      !parsed.step2_materialComposition ||
+      !parsed.step3_disposalCategory ||
+      !VALID_MATERIAL_CATEGORIES.has(parsed.step3_disposalCategory) ||
+      !Array.isArray(parsed.howToDisposeSteps) ||
+      parsed.howToDisposeSteps.length === 0
     ) {
       return res.status(502).json({
-        error: '사물의 재질을 명확하게 판독하지 못했습니다. 사물이 중앙에 잘 보이도록 다시 촬영해 주세요.',
+        error: '사물을 명확히 인식하지 못했습니다. 사물이 잘 보이게 다시 촬영하거나 아래에서 품목을 직접 선택해 주세요.',
       });
     }
 
