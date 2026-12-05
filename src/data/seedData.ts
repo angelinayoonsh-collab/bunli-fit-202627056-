@@ -447,77 +447,6 @@ export const INITIAL_SCAN_HISTORY: ScanResult[] = [
   },
 ];
 
-export const INITIAL_CHAT_THREADS: ChatThread[] = [
-  {
-    id: 'chat-1',
-    listingId: '11111111-1111-4111-8111-111111111101',
-    listingTitle: '이케아 원목 접이식 테이블',
-    listingPriceKrw: 0,
-    listingImageUrl: VISUAL_ASSETS.ikea_table,
-    partnerName: '용현동이웃',
-    partnerDistrict: '용현1·4동',
-    partnerAvatar: getUserAvatar('용현동이웃'),
-    status: 'active',
-    unreadCount: 1,
-    lastTimeText: '방금 전',
-    messages: [], // Empty initially per requirement: partner never speaks first!
-  },
-  {
-    id: 'chat-2',
-    listingId: '11111111-1111-4111-8111-111111111103',
-    listingTitle: '소형 미니 에어프라이어 2L',
-    listingPriceKrw: 0,
-    listingImageUrl: VISUAL_ASSETS.airfryer,
-    partnerName: '에코리사이클러',
-    partnerDistrict: '용현2동',
-    partnerAvatar: getUserAvatar('에코리사이클러'),
-    status: 'active',
-    unreadCount: 0,
-    lastTimeText: '2시간 전',
-    messages: [
-      {
-        id: 'm-2-1',
-        sender: 'me',
-        text: '🚪 문고리 비대면 거래 원해요',
-        timeText: '오후 4:10',
-      },
-      {
-        id: 'm-2-2',
-        sender: 'partner',
-        text: '문고리 비대면 약속 카드가 확정되었어요! 도착하시면 말씀해 주세요 😊',
-        timeText: '오후 4:12',
-      },
-    ],
-  },
-  {
-    id: 'chat-3',
-    listingId: '11111111-1111-4111-8111-111111111199',
-    listingTitle: '대형 곰돌이 쿠션 깨끗한 상태',
-    listingPriceKrw: 0,
-    listingImageUrl: VISUAL_ASSETS.teddy,
-    partnerName: '초록지킴이',
-    partnerDistrict: '용현5동',
-    partnerAvatar: getUserAvatar('초록지킴이'),
-    status: 'completed',
-    unreadCount: 0,
-    lastTimeText: '어제',
-    messages: [
-      {
-        id: 'm-3-1',
-        sender: 'me',
-        text: '👋 무료나눔 받고 싶어요',
-        timeText: '어제 오후 7:05',
-      },
-      {
-        id: 'm-3-2',
-        sender: 'partner',
-        text: '나눔 감사합니다! 덕분에 쓰레기 줄였어요 🌱',
-        timeText: '어제 오후 7:30',
-      },
-    ],
-  },
-];
-
 export const INITIAL_NOTIFICATIONS: NotificationItem[] = [
   {
     id: 'n-1',
@@ -526,14 +455,6 @@ export const INITIAL_NOTIFICATIONS: NotificationItem[] = [
     time: '15분 전',
     read: false,
     targetScreen: 'calendar',
-  },
-  {
-    id: 'n-2',
-    title: '용현동이웃님과의 나눔 대화 대기 중',
-    body: '이케아 원목 접이식 테이블 채팅방에서 의향 칩을 눌러 대화를 시작해보세요.',
-    time: '1시간 전',
-    read: false,
-    targetScreen: 'chat_list',
   },
   {
     id: 'n-3',

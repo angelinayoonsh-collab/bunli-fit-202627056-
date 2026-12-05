@@ -20,7 +20,7 @@ export const BottomNav: React.FC<BottomNavProps> = ({ activeScreen, onNavigate }
   return (
     <nav
       aria-label="하단 주 메뉴"
-      className="absolute bottom-0 left-0 right-0 w-full z-30 bg-white border-t border-[#E5EBE7] grid grid-cols-5 items-end h-[66px] pb-1.5 select-none"
+      className="relative shrink-0 w-full z-30 bg-white border-t border-[#E5EBE7] grid grid-cols-5 items-end h-[66px] pb-1.5 select-none"
     >
       <button
         type="button"

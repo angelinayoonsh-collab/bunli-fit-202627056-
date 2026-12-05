@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createClient } from '@supabase/supabase-js';
-import { AlertCircle, Bell, BellOff, Camera, Search, X } from 'lucide-react';
+import { Bell, BellOff } from 'lucide-react';
 import {
   ChatMessage,
   ChatThread,
@@ -15,7 +15,6 @@ import {
 } from './types';
 import {
   FALLBACK_LISTINGS,
-  INITIAL_CHAT_THREADS,
   INITIAL_NOTIFICATIONS,
   INITIAL_SCAN_HISTORY,
   LIVE_FEED_POOL,
@@ -33,12 +32,11 @@ import {
   LiveCameraScreen,
   DisposalDetailScreen,
   ImageAnalysisPayload,
+  AnalysisProgressOverlay,
+  HumanSubjectBlockedModal,
 } from './components/CameraAndDetailScreens';
 import {
-  MANUAL_DISPOSAL_CATALOG,
-  ManualDisposalEntry,
-  buildManualScanResult,
-  compressImageFileToJpeg640,
+  compressImageFileToJpeg320,
   extractBase64Data,
   readFileAsDataUrlPayload,
 } from './utils/imageVision';
@@ -87,6 +85,7 @@ const DEFAULT_PROFILE: UserProfile = {
   fineSavedManwon: 20,
   circularTemp: 38.5,
   pushReminder: true,
+  ecoPayBalance: 50000,
 };
 
 function loadStored<T>(key: string, fallback: T): T {
@@ -99,15 +98,38 @@ function loadStored<T>(key: string, fallback: T): T {
   }
 }
 
+const LEGACY_SEED_CHAT_IDS = new Set(['chat-1', 'chat-2', 'chat-3']);
+
+function buildChatRoomKey(listingId: string, partnerName: string): string {
+  return `${listingId}_${partnerName.trim()}`;
+}
+
+function deduplicateChatThreads(threads: ChatThread[]): ChatThread[] {
+  const map = new Map<string, ChatThread>();
+  for (const thread of threads) {
+    if (!thread || !thread.listingId || !thread.partnerName) continue;
+    const roomKey = thread.roomKey || buildChatRoomKey(thread.listingId, thread.partnerName);
+    const existing = map.get(roomKey);
+    if (!existing) {
+      map.set(roomKey, { ...thread, roomKey });
+    } else if ((thread.messages?.length ?? 0) > (existing.messages?.length ?? 0)) {
+      map.set(roomKey, { ...thread, roomKey });
+    }
+  }
+  return Array.from(map.values());
+}
+
 function generatePartnerReply(
   ctx: PartnerReplyContext,
   partnerName: string,
   priceKrw: number,
-  options?: { isGiver?: boolean; isFirstPartnerReply?: boolean },
+  options?: { isGiver?: boolean; isFirstPartnerReply?: boolean; isPaidSale?: boolean },
 ): string {
   const isGiver = Boolean(options?.isGiver);
   const isFirstPartnerReply = Boolean(options?.isFirstPartnerReply);
+  const isPaidSale = Boolean(options?.isPaidSale) || priceKrw > 0;
   const userText = ctx.text || '';
+  const priceLabel = priceKrw > 0 ? `${priceKrw.toLocaleString()}원` : '유료';
 
   // Case B: 내가 타인의 '구함' 게시글에 나눠주려고 채팅을 건 경우 (상대방 = 받는 사람/요청자)
   if (isGiver) {
@@ -141,21 +163,95 @@ function generatePartnerReply(
     return `확인했습니다! 말씀해주신 ${dayLabel} ${timeText}에 ${locationText} 문고리에 안전하게 걸어둘게요. 도착하시면 편하게 말씀해 주세요 😊`;
   }
   if (ctx.ecoPayAmount !== undefined) {
-    return `${ctx.ecoPayAmount > 0 ? `${ctx.ecoPayAmount.toLocaleString()}원 ` : ''}송금 확인했습니다! 약속된 시간에 맞춰 준비해 둘게요 🌱`;
+    return '송금 확인했습니다! 약속된 시간에 맞춰 문고리에 잘 걸어둘게요 😊';
   }
   if (ctx.hasImage) {
     return '사진 확인했습니다! 깔끔하네요. 편하신 거래 시간 알려주세요 😊';
   }
+
+  // 유료 판매글 전용 맥락 분기 (무료나눔/공짜 요청 시 가격 안내 및 정중한 거절)
+  if (isPaidSale) {
+    if (/무료|나눔|공짜|그냥\s*주시면/.test(userText)) {
+      return `앗, 이 글은 무료나눔이 아니라 ${priceLabel} 알뜰판매 상품이에요 😅 제시된 금액(${priceLabel})으로 구매 원하시면 편하신 거래 시간 알려주세요!`;
+    }
+    if (userText.includes('에코페이') || userText.includes('문고리')) {
+      return `좋아요! 하단 + 버튼에서 [에코페이 송금]과 [문고리 약속] 카드를 보내주시면 ${priceKrw > 0 ? `${priceKrw.toLocaleString()}원 ` : ''}거래 시간 맞춰둘게요 🚪`;
+    }
+    if (userText.includes('알뜰구매')) {
+      return `네, 안녕하세요! 😊 ${priceKrw > 0 ? `${priceKrw.toLocaleString()}원에` : '제시된 가격에'} 거래 가능해요. 하단 + 버튼에서 에코페이 송금과 문고리 비대면 약속 잡아주시면 맞춰드릴게요!`;
+    }
+    if (userText.includes('상태가 어떤지')) {
+      return `상태 아주 깨끗하고 정상 작동해요! 😊 ${priceKrw > 0 ? `${priceKrw.toLocaleString()}원 ` : ''}알뜰판매 상품이라 보시고 만족하실 거예요. 궁금하신 점 더 있으시면 말씀해 주세요!`;
+    }
+    return `${partnerName}입니다! ${priceKrw > 0 ? `${priceKrw.toLocaleString()}원 ` : ''}알뜰판매 상품 확인했어요. 구매 원하시면 편하신 수령 시간이나 문고리 위치를 알려주세요 😊`;
+  }
+
+  // 무료나눔글 전용 응답
   if (userText.includes('무료나눔')) {
     return '네! 안녕하세요 😊 오늘 저녁 7시 이후로 편하신 시간에 가능해요. 문고리 비대면 약속 잡아드릴까요?';
   }
-  if (userText.includes('알뜰구매')) {
-    return `안녕하세요! 상태 아주 깨끗하고 정상 작동합니다. ${priceKrw > 0 ? `${priceKrw.toLocaleString()}원에` : ''} 바로 거래 가능해요!`;
+  if (userText.includes('상태가 어떤지')) {
+    return '상태 깨끗하게 잘 보관해 두었어요! 😊 바로 나눔 가능하니 편하신 수령 시간 알려주세요.';
   }
   if (userText.includes('문고리')) {
     return '좋아요! 하단 + 버튼에서 [문고리 약속] 카드를 보내주시면 공동현관 정보랑 시간 맞춰둘게요 🚪';
   }
   return `${partnerName}입니다! 메시지 확인했어요. 원하시는 수령 시간이나 문고리 위치를 알려주시면 바로 맞춰드릴게요 😊`;
+}
+
+function isDeterministicTradeContext(ctx: PartnerReplyContext, isPaidSale = false): boolean {
+  if (ctx.doorPromise || ctx.ecoPayAmount !== undefined || ctx.hasImage || ctx.isQuickChip) {
+    return true;
+  }
+  const text = (ctx.text || '').trim();
+  if (!text) return true;
+  if (isPaidSale && /무료|나눔|공짜|그냥\s*주시면/.test(text)) {
+    return true;
+  }
+  return /거래\s*완료|수령\s*완료|나눔\s*완료|잘\s*쓰세요|요청하신\s*물건|가지고\s*있어요|나눠드릴/.test(
+    text,
+  );
+}
+
+function generateFreeTalkFallback(
+  userText: string,
+  partnerName: string,
+  listingTitle: string,
+  district: string,
+  isGiver: boolean,
+  priceKrw = 0,
+  isPaidSale = false,
+): string {
+  const text = userText.trim();
+  if (/계좌번호|비밀번호|주민번호|카드번호|씨발|병신|개새|섹스|야동|마약|대마/.test(text)) {
+    return '어머, 그런 내용이나 민감한 개인정보 이야기는 채팅에서 어렵겠어요 😅 대신 우리 동네 거래 이야기로 편하게 얘기 나눠요!';
+  }
+  if (!isGiver && isPaidSale && /무료|나눔|공짜|그냥\s*주시면/.test(text)) {
+    const priceLabel = priceKrw > 0 ? `${priceKrw.toLocaleString()}원` : '유료';
+    return `앗, 이 글은 무료나눔이 아니라 ${priceLabel} 알뜰판매 상품이에요 😅 제시된 금액(${priceLabel})으로 구매 원하시면 편하신 거래 시간 알려주세요!`;
+  }
+  if (/뭐\s*하|뭐\s*해|안녕|반가|잘\s*지내|하이|hello/i.test(text)) {
+    return '방금 집에서 잠깐 쉬면서 여유 보내고 있었어요! 😊 오늘 하루도 바쁘셨나요?';
+  }
+  if (/날씨|비|눈|추워|춥|더워|덥|맑|미세먼지|바람/.test(text)) {
+    return '그러게요! 오늘 날씨가 참 체감되네요 🌤️ 외출하실 때 컨디션 잘 챙기시길 바라요!';
+  }
+  if (/맛집|밥|저녁|점심|아침|커피|카페|배고|음식|추천/.test(text)) {
+    return `오 저도 동네 맛있는 곳 찾아다니는 거 좋아해요! 😊 ${district} 쪽에 조용하고 분위기 좋은 카페랑 식당이 꽤 있더라고요.`;
+  }
+  if (/사용감|상태|깨끗|하자|크기|사이즈|작동|얼마|사진|궁금/.test(text)) {
+    if (isGiver) {
+      return `신경 써서 챙겨주셔서 감사해요! '${listingTitle}' 관련해서 편하실 때 말씀해 주시면 맞춰갈게요 😊`;
+    }
+    if (isPaidSale && priceKrw > 0) {
+      return `네! '${listingTitle}'(${priceKrw.toLocaleString()}원 알뜰판매) 깔끔하게 보관해 둔 상태라 쓰시기 괜찮으실 거예요 😊 궁금하신 점 더 편하게 물어보세요!`;
+    }
+    return `네! '${listingTitle}' 깔끔하게 보관해 둔 상태라 쓰시기 괜찮으실 거예요 😊 궁금하신 점 더 편하게 물어보세요!`;
+  }
+  if (/고마|감사|ㅋㅋ|ㅎㅎ|좋아|최고|굿/.test(text)) {
+    return '아니에요, 저야말로 좋은 동네 이웃분 만나서 기분 좋네요 🌱 오늘도 좋은 하루 보내세요!';
+  }
+  return `${partnerName}입니다! 말씀해 주셔서 감사해요 😊 편하게 이야기 나누시고, '${listingTitle}' 관련해서 궁금한 점 있으시면 언제든 말씀 주세요!`;
 }
 
 function preventDuplicateImages(
@@ -241,6 +337,10 @@ export default function App() {
         typeof stored.circularTemp === 'number'
           ? stored.circularTemp
           : DEFAULT_PROFILE.circularTemp,
+      ecoPayBalance:
+        typeof stored.ecoPayBalance === 'number'
+          ? stored.ecoPayBalance
+          : DEFAULT_PROFILE.ecoPayBalance,
     };
   });
   const [completedListingIds, setCompletedListingIds] = useState<string[]>(() => {
@@ -289,29 +389,33 @@ export default function App() {
     ]),
   );
   const [chatThreads, setChatThreads] = useState<ChatThread[]>(() => {
-    const stored = loadStored<ChatThread[]>(STORAGE_KEYS.chats, INITIAL_CHAT_THREADS);
-    // Decouple legacy chat-3 teddy bear thread from listing 1107 and normalize deterministic partner avatars
-    return stored.map((t) => {
-      const normalizedCategory: ListingCategory | undefined =
-        (t.listingCategory as string) === '나눔요청' ? '구함' : t.listingCategory;
-      const base = normalizedCategory !== t.listingCategory ? { ...t, listingCategory: normalizedCategory } : t;
-      const fixedListing =
-        base.id === 'chat-3' && base.listingId === '11111111-1111-4111-8111-111111111107'
-          ? { ...base, listingId: '11111111-1111-4111-8111-111111111199' }
-          : base;
-      const rawThreadImg = fixedListing.listingImageUrl?.trim() || '';
-      const fixedThreadImg =
-        fixedListing.listingCategory !== '구함' &&
-        (rawThreadImg.startsWith('data:image/svg+xml') ||
-          rawThreadImg.includes('plus.unsplash.com'))
-          ? resolveRealPhotoForListing(fixedListing.listingTitle, fixedListing.listingId)
-          : fixedListing.listingImageUrl;
-      return {
-        ...fixedListing,
-        listingImageUrl: fixedThreadImg,
-        partnerAvatar: getUserAvatar(fixedListing.partnerName),
-      };
-    });
+    const stored = loadStored<ChatThread[]>(STORAGE_KEYS.chats, []);
+    if (!Array.isArray(stored)) return [];
+    const normalized = stored
+      .filter((t) => t && !LEGACY_SEED_CHAT_IDS.has(t.id) && (t.messages?.length ?? 0) > 0)
+      .map((t) => {
+        const normalizedCategory: ListingCategory | undefined =
+          (t.listingCategory as string) === '나눔요청' ? '구함' : t.listingCategory;
+        const base =
+          normalizedCategory !== t.listingCategory
+            ? { ...t, listingCategory: normalizedCategory }
+            : t;
+        const rawThreadImg = base.listingImageUrl?.trim() || '';
+        const fixedThreadImg =
+          base.listingCategory !== '구함' &&
+          (rawThreadImg.startsWith('data:image/svg+xml') ||
+            rawThreadImg.includes('plus.unsplash.com'))
+            ? resolveRealPhotoForListing(base.listingTitle, base.listingId)
+            : base.listingImageUrl;
+        const roomKey = base.roomKey || buildChatRoomKey(base.listingId, base.partnerName);
+        return {
+          ...base,
+          roomKey,
+          listingImageUrl: fixedThreadImg,
+          partnerAvatar: getUserAvatar(base.partnerName),
+        };
+      });
+    return deduplicateChatThreads(normalized);
   });
   const [scanHistory, setScanHistory] = useState<ScanResult[]>(() =>
     pruneExpiredScanHistory(
@@ -327,7 +431,11 @@ export default function App() {
     chatThreadId?: string;
   } | null>(null);
   const [editingListing, setEditingListing] = useState<Listing | null>(null);
-  const [activeChatThreadId, setActiveChatThreadId] = useState<string>(INITIAL_CHAT_THREADS[0].id);
+  const [activeChatThreadId, setActiveChatThreadId] = useState<string>('');
+  const [draftChatThread, setDraftChatThread] = useState<ChatThread | null>(null);
+  const chatThreadsRef = useRef<ChatThread[]>(chatThreads);
+  const draftChatThreadRef = useRef<ChatThread | null>(draftChatThread);
+  const [typingThreadIds, setTypingThreadIds] = useState<Record<string, boolean>>({});
   const [openDoorOnChatEnter, setOpenDoorOnChatEnter] = useState(false);
   const [activeScanResult, setActiveScanResult] = useState<ScanResult>(INITIAL_SCAN_HISTORY[0]);
   const [scanBackTarget, setScanBackTarget] = useState<'home' | 'mypage'>('home');
@@ -346,12 +454,35 @@ export default function App() {
     return typeof stored === 'boolean' ? stored : true;
   });
   const [locationReturnScreen, setLocationReturnScreen] = useState<ScreenId>('home');
-  const [visionRecoveryState, setVisionRecoveryState] = useState<{
-    open: boolean;
-    message: string;
-    imageDataUrl?: string;
+  const [visionError, setVisionError] = useState<string | null>(null);
+  const [humanSubjectBlocked, setHumanSubjectBlocked] = useState<{
+    previewUrl: string;
+    reason?: string;
   } | null>(null);
-  const [manualSearchQuery, setManualSearchQuery] = useState('');
+  const [analysisOverlay, setAnalysisOverlay] = useState<{
+    previewUrl: string;
+    startedAt: number;
+  } | null>(null);
+  const analysisAbortRef = useRef<AbortController | null>(null);
+  const analysisCancelledRef = useRef<boolean>(false);
+  const analysisObjectUrlRef = useRef<string | null>(null);
+
+  const cleanupAnalysisOverlay = useCallback(() => {
+    if (analysisObjectUrlRef.current) {
+      URL.revokeObjectURL(analysisObjectUrlRef.current);
+      analysisObjectUrlRef.current = null;
+    }
+    setAnalysisOverlay(null);
+  }, []);
+
+  const handleCancelAnalysis = useCallback(() => {
+    analysisCancelledRef.current = true;
+    analysisAbortRef.current?.abort();
+    analysisAbortRef.current = null;
+    cleanupAnalysisOverlay();
+    setIsAnalyzingAlbum(false);
+    setVisionError(null);
+  }, [cleanupAnalysisOverlay]);
 
   const navigateToScreen = useCallback(
     (nextScreen: ScreenId) => {
@@ -408,12 +539,17 @@ export default function App() {
   }, [completedListingIds]);
 
   useEffect(() => {
+    chatThreadsRef.current = chatThreads;
     try {
       localStorage.setItem(STORAGE_KEYS.chats, JSON.stringify(chatThreads));
     } catch {
       // Ignore
     }
   }, [chatThreads]);
+
+  useEffect(() => {
+    draftChatThreadRef.current = draftChatThread;
+  }, [draftChatThread]);
 
   useEffect(() => {
     try {
@@ -461,11 +597,16 @@ export default function App() {
     void loadBeopjeongdongEntries();
   }, []);
 
-  // Purge any previously created self-chat threads (e.g. '지구는내가지킨다님과의 대화')
+  // Purge any previously created self-chat threads and deduplicate by roomKey
   useEffect(() => {
     setChatThreads((prev) => {
-      const filtered = prev.filter((t) => !isSelfChatThread(t, profile.nickname));
-      return filtered.length === prev.length ? prev : filtered;
+      const filtered = deduplicateChatThreads(
+        prev.filter((t) => !isSelfChatThread(t, profile.nickname)),
+      );
+      return filtered.length === prev.length &&
+        filtered.every((item, idx) => item.id === prev[idx]?.id)
+        ? prev
+        : filtered;
     });
   }, [profile.nickname, isSelfChatThread]);
 
@@ -938,62 +1079,71 @@ export default function App() {
       points: prev.points + 10,
       circularTemp: Math.min(99.9, Number(((prev.circularTemp ?? 38.5) + 0.2).toFixed(1))),
     }));
-    setVisionRecoveryState(null);
+    setVisionError(null);
     setScreen('disposal_detail');
   }, []);
 
-  const handleSelectManualEntry = (entry: ManualDisposalEntry) => {
-    const manualScan = buildManualScanResult(
-      entry,
-      profile.district,
-      visionRecoveryState?.imageDataUrl,
-    );
-    completeScanAndOpenDetail(manualScan);
-  };
-
-  // Unified Real Gemini 3-Step Vision Analysis Pipeline (Zero fake PET bottle dummy fallback)
+  // Real Gemini Vision Analysis Pipeline (Pixel-first object identification, ultra-fast 320px/0.55)
   const handleAnalyzeImage = async (
     input: File | ImageAnalysisPayload,
   ): Promise<void> => {
-    let compressed: ImageAnalysisPayload;
-    if (input instanceof File) {
-      try {
-        compressed = await compressImageFileToJpeg640(input);
-      } catch {
-        try {
-          compressed = await readFileAsDataUrlPayload(input);
-        } catch {
-          setManualSearchQuery('');
-          setVisionRecoveryState({
-            open: true,
-            message:
-              '사진 파일을 읽지 못했습니다. 다른 사진으로 다시 촬영하거나 아래에서 품목을 직접 선택해 주세요.',
-          });
-          return;
-        }
-      }
-    } else {
-      compressed = {
-        ...input,
-        base64Data: input.base64Data || extractBase64Data(input.dataUrl),
-      };
-    }
-
-    const cleanBase64 = extractBase64Data(compressed.base64Data || compressed.dataUrl);
-    if (!cleanBase64 || cleanBase64.length < 20) {
-      setManualSearchQuery('');
-      setVisionRecoveryState({
-        open: true,
-        message:
-          '사물을 명확히 인식하지 못했습니다. 사물이 잘 보이게 다시 촬영하거나 아래에서 품목을 직접 선택해 주세요.',
-      });
-      return;
-    }
+    if (analysisAbortRef.current) return;
+    setVisionError(null);
+    analysisCancelledRef.current = false;
 
     const controller = new AbortController();
+    analysisAbortRef.current = controller;
     const timeoutId = setTimeout(() => controller.abort(), 25000);
 
+    // 0ms immediate overlay trigger with thumbnail
+    if (input instanceof File) {
+      const instantPreviewUrl = URL.createObjectURL(input);
+      if (analysisObjectUrlRef.current) {
+        URL.revokeObjectURL(analysisObjectUrlRef.current);
+      }
+      analysisObjectUrlRef.current = instantPreviewUrl;
+      setAnalysisOverlay({ previewUrl: instantPreviewUrl, startedAt: Date.now() });
+    } else {
+      setAnalysisOverlay({ previewUrl: input.dataUrl, startedAt: Date.now() });
+    }
+
     try {
+      let compressed: ImageAnalysisPayload;
+      if (input instanceof File) {
+        try {
+          compressed = await compressImageFileToJpeg320(input);
+        } catch {
+          try {
+            compressed = await readFileAsDataUrlPayload(input);
+          } catch (fileErr) {
+            if (analysisCancelledRef.current) return;
+            const msg =
+              fileErr instanceof Error ? fileErr.message : '이미지 파일을 읽을 수 없습니다.';
+            setVisionError(msg);
+            showToast(msg);
+            return;
+          }
+        }
+        if (analysisCancelledRef.current) return;
+        setAnalysisOverlay((prev) =>
+          prev ? { ...prev, previewUrl: compressed.dataUrl } : prev,
+        );
+      } else {
+        compressed = {
+          ...input,
+          base64Data: input.base64Data || extractBase64Data(input.dataUrl),
+        };
+      }
+
+      const cleanBase64 = extractBase64Data(compressed.base64Data || compressed.dataUrl);
+      if (!cleanBase64 || cleanBase64.length < 20) {
+        if (analysisCancelledRef.current) return;
+        const msg = '유효한 이미지 데이터가 추출되지 않았습니다. 다시 촬영해 주세요.';
+        setVisionError(msg);
+        showToast(msg);
+        return;
+      }
+
       const res = await fetch('/api/vision/analyze', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1004,17 +1154,19 @@ export default function App() {
           district: profile.district,
         }),
       });
-      clearTimeout(timeoutId);
+
+      if (analysisCancelledRef.current) return;
 
       const data = (await res.json().catch(() => null)) as {
-        isObject?: boolean;
-        nonObjectReason?: string;
-        step1_identifiedObject?: string;
-        step2_materialComposition?: string;
-        step3_disposalCategory?: ScanResult['materialCategory'];
+        isHumanSubject?: boolean;
+        humanReason?: string;
+        objectName?: string;
+        visualReason?: string;
+        material?: string;
+        disposalCategory?: ScanResult['materialCategory'];
+        disposalMethod?: string[];
         disposalLocation?: string;
         isRecyclable?: boolean;
-        howToDisposeSteps?: string[];
         ecoTip?: string;
         confidenceScore?: number;
         sharableValue?: {
@@ -1026,94 +1178,107 @@ export default function App() {
         error?: string;
       } | null;
 
-      if (
-        res.ok &&
-        data &&
-        data.isObject !== false &&
-        data.step1_identifiedObject &&
-        data.step2_materialComposition &&
-        data.step3_disposalCategory &&
-        Array.isArray(data.howToDisposeSteps) &&
-        data.howToDisposeSteps.length > 0
-      ) {
-        const step1Name = data.step1_identifiedObject.trim();
-        const step2Material = data.step2_materialComposition.trim();
-        const step3Category = data.step3_disposalCategory;
-        const isRecyclable =
-          typeof data.isRecyclable === 'boolean'
-            ? data.isRecyclable
-            : !step3Category.includes('일반쓰레기');
-        const disposalLoc = data.disposalLocation?.trim() || step2Material;
-        const confidenceScore =
-          typeof data.confidenceScore === 'number' && Number.isFinite(data.confidenceScore)
-            ? Math.min(99.9, Math.max(50, data.confidenceScore))
-            : 88.5;
+      if (analysisCancelledRef.current) return;
 
-        const geminiScan: ScanResult = {
-          id: `scan-${Date.now()}`,
-          imageUrl: compressed.dataUrl,
-          item_name: step1Name,
-          step1_identifiedObject: step1Name,
-          step2_materialComposition: step2Material,
-          step3_disposalCategory: step3Category,
-          material_type: step3Category,
-          materialCategory: step3Category,
-          subMaterialDetail: step2Material,
-          isRecyclable,
-          disposal_type: `${profile.district} · ${disposalLoc}`,
-          confidence: confidenceScore,
-          fine_warning:
-            data.ecoTip ||
-            '내용물을 비우지 않거나 다른 재질과 혼합 배출 시 과태료가 부과될 수 있어요.',
-          ecoTip: data.ecoTip || undefined,
-          steps: data.howToDisposeSteps.slice(0, 3),
-          reusable_suggestion: Boolean(data.sharableValue?.isSharable),
-          eco_weight_kg:
-            typeof data.sharableValue?.ecoWeightKg === 'number'
-              ? data.sharableValue.ecoWeightKg
-              : 0.4,
-          estimated_value_krw:
-            typeof data.sharableValue?.estimatedValueKrw === 'number'
-              ? data.sharableValue.estimatedValueKrw
-              : 0,
-          sharableSummary: data.sharableValue?.summary || undefined,
-          created_at: new Date().toISOString(),
-          scannedAt: Date.now(),
-        };
+      if (!res.ok) {
+        throw new Error(data?.error || `Vision API 요청 실패 (HTTP ${res.status})`);
+      }
 
-        completeScanAndOpenDetail(geminiScan);
+      // Immediately block disposal navigation & scan history saving when human subject is detected
+      if (data?.isHumanSubject === true) {
+        setVisionError(null);
+        setHumanSubjectBlocked({
+          previewUrl: compressed.dataUrl,
+          reason: data.humanReason?.trim() || undefined,
+        });
         return;
       }
 
-      setManualSearchQuery('');
-      setVisionRecoveryState({
-        open: true,
-        message:
-          data?.nonObjectReason && data.nonObjectReason.trim().length > 0
-            ? `${data.nonObjectReason.trim()} 사물이 잘 보이게 다시 촬영하거나 아래에서 품목을 직접 선택해 주세요.`
-            : data?.error ||
-              '사물을 명확히 인식하지 못했습니다. 사물이 잘 보이게 다시 촬영하거나 아래에서 품목을 직접 선택해 주세요.',
-        imageDataUrl: compressed.dataUrl,
-      });
-    } catch {
+      if (
+        !data ||
+        !data.objectName ||
+        !data.material ||
+        !data.disposalCategory ||
+        !Array.isArray(data.disposalMethod) ||
+        data.disposalMethod.length === 0
+      ) {
+        throw new Error('AI 응답 형식이 올바르지 않습니다. 다시 촬영해 주세요.');
+      }
+
+      const objectName = data.objectName.trim();
+      const visualReason = data.visualReason?.trim() || undefined;
+      const material = data.material.trim();
+      const category = data.disposalCategory;
+      const isRecyclable =
+        typeof data.isRecyclable === 'boolean'
+          ? data.isRecyclable
+          : !category.includes('일반쓰레기');
+      const disposalLoc = data.disposalLocation?.trim() || material;
+      const confidenceScore =
+        typeof data.confidenceScore === 'number' && Number.isFinite(data.confidenceScore)
+          ? Math.min(99.9, Math.max(50, data.confidenceScore))
+          : 90.0;
+
+      const geminiScan: ScanResult = {
+        id: `scan-${Date.now()}`,
+        imageUrl: compressed.dataUrl,
+        item_name: objectName,
+        visualReason,
+        step1_identifiedObject: objectName,
+        step2_materialComposition: material,
+        step3_disposalCategory: category,
+        material_type: category,
+        materialCategory: category,
+        subMaterialDetail: material,
+        isRecyclable,
+        disposal_type: `${profile.district} · ${disposalLoc}`,
+        confidence: confidenceScore,
+        fine_warning:
+          data.ecoTip ||
+          '내용물을 비우지 않거나 다른 재질과 혼합 배출 시 과태료가 부과될 수 있어요.',
+        ecoTip: data.ecoTip || undefined,
+        steps: data.disposalMethod.slice(0, 3),
+        reusable_suggestion: Boolean(data.sharableValue?.isSharable),
+        eco_weight_kg:
+          typeof data.sharableValue?.ecoWeightKg === 'number'
+            ? data.sharableValue.ecoWeightKg
+            : 0.4,
+        estimated_value_krw:
+          typeof data.sharableValue?.estimatedValueKrw === 'number'
+            ? data.sharableValue.estimatedValueKrw
+            : 0,
+        sharableSummary: data.sharableValue?.summary || undefined,
+        created_at: new Date().toISOString(),
+        scannedAt: Date.now(),
+      };
+
+      completeScanAndOpenDetail(geminiScan);
+    } catch (err: unknown) {
+      if (analysisCancelledRef.current) {
+        return;
+      }
+      const errMessage =
+        err instanceof Error
+          ? err.name === 'AbortError'
+            ? 'AI 비전 응답 시간이 초과되었습니다(25초). 다시 촬영해 주세요.'
+            : err.message
+          : '알 수 없는 AI 판독 오류가 발생했습니다.';
+      setVisionError(errMessage);
+      showToast(`AI 판독 오류: ${errMessage}`);
+    } finally {
       clearTimeout(timeoutId);
-      setManualSearchQuery('');
-      setVisionRecoveryState({
-        open: true,
-        message:
-          '사물을 명확히 인식하지 못했습니다. 사물이 잘 보이게 다시 촬영하거나 아래에서 품목을 직접 선택해 주세요.',
-        imageDataUrl: compressed.dataUrl,
-      });
+      if (analysisAbortRef.current === controller) {
+        analysisAbortRef.current = null;
+      }
+      cleanupAnalysisOverlay();
     }
   };
 
   const handleHomeAlbumUpload = async (file: File) => {
+    if (analysisAbortRef.current) return;
     setIsAnalyzingAlbum(true);
     try {
-      await Promise.all([
-        new Promise<void>((resolve) => setTimeout(resolve, 800)),
-        handleAnalyzeImage(file),
-      ]);
+      await handleAnalyzeImage(file);
     } finally {
       setIsAnalyzingAlbum(false);
     }
@@ -1129,17 +1294,50 @@ export default function App() {
       return;
     }
 
-    const existing = chatThreads.find(
-      (t) => t.listingId === listing.id && !isSelfChatThread(t, profile.nickname),
-    );
+    const targetRoomKey = buildChatRoomKey(listing.id, listing.seller_name);
+    let existing = chatThreadsRef.current.find((t) => {
+      if (isSelfChatThread(t, profile.nickname)) return false;
+      const key = t.roomKey || buildChatRoomKey(t.listingId, t.partnerName);
+      return key === targetRoomKey;
+    });
+
+    if (!existing) {
+      const storedThreads = loadStored<ChatThread[]>(STORAGE_KEYS.chats, []);
+      const storedMatch = Array.isArray(storedThreads)
+        ? storedThreads.find((t) => {
+            if (!t || LEGACY_SEED_CHAT_IDS.has(t.id) || isSelfChatThread(t, profile.nickname)) {
+              return false;
+            }
+            const key = t.roomKey || buildChatRoomKey(t.listingId, t.partnerName);
+            return key === targetRoomKey;
+          })
+        : undefined;
+      if (storedMatch) {
+        const hydratedMatch: ChatThread = {
+          ...storedMatch,
+          roomKey: targetRoomKey,
+          partnerAvatar: getUserAvatar(storedMatch.partnerName),
+        };
+        existing = hydratedMatch;
+        const nextList = deduplicateChatThreads([hydratedMatch, ...chatThreadsRef.current]);
+        chatThreadsRef.current = nextList;
+        setChatThreads(nextList);
+      }
+    }
+
     if (existing) {
+      draftChatThreadRef.current = null;
+      setDraftChatThread(null);
       setActiveChatThreadId(existing.id);
     } else {
-      const newThread: ChatThread = {
+      const draftThread: ChatThread = {
         id: `chat-${Date.now()}`,
+        roomKey: targetRoomKey,
         listingId: listing.id,
         listingTitle: listing.title,
         listingPriceKrw: listing.price_krw,
+        listingMinPriceKrw: listing.min_price_krw,
+        listingMaxPriceKrw: listing.max_price_krw,
         listingImageUrl: listing.image_url,
         sellerName: listing.seller_name,
         listingCategory: listing.category,
@@ -1151,32 +1349,108 @@ export default function App() {
         status: 'active',
         unreadCount: 0,
         lastTimeText: '방금 전',
-        messages: [], // Partner never speaks first!
+        messages: [], // Persisted only once user actually sends a message
       };
-      setChatThreads((prev) => [newThread, ...prev]);
-      setActiveChatThreadId(newThread.id);
+      draftChatThreadRef.current = draftThread;
+      setDraftChatThread(draftThread);
+      setActiveChatThreadId(draftThread.id);
     }
     setOpenDoorOnChatEnter(openDoor);
     setScreen('chat_room');
   };
 
   const handleSendMessage = (threadId: string, message: ChatMessage) => {
-    setChatThreads((prev) =>
-      prev.map((t) =>
-        t.id === threadId
-          ? {
-              ...t,
-              unreadCount: 0,
-              lastTimeText: '방금 전',
-              messages: [...t.messages, message],
-            }
-          : t,
-      ),
-    );
+    const draft = draftChatThreadRef.current;
+    const isPromotingDraft = Boolean(draft && draft.id === threadId);
+
+    if (isPromotingDraft && draft) {
+      const targetRoomKey = draft.roomKey || buildChatRoomKey(draft.listingId, draft.partnerName);
+      const existingBeforeUpdate = chatThreadsRef.current.find(
+        (t) => (t.roomKey || buildChatRoomKey(t.listingId, t.partnerName)) === targetRoomKey,
+      );
+      const nextThreadId = existingBeforeUpdate ? existingBeforeUpdate.id : draft.id;
+
+      draftChatThreadRef.current = null;
+      setDraftChatThread(null);
+      if (nextThreadId !== threadId) {
+        setActiveChatThreadId(nextThreadId);
+      }
+
+      const applyAppend = (list: ChatThread[]): ChatThread[] => {
+        const existing = list.find(
+          (t) =>
+            t.id === threadId ||
+            (t.roomKey || buildChatRoomKey(t.listingId, t.partnerName)) === targetRoomKey,
+        );
+        if (existing) {
+          return list.map((t) =>
+            t.id === existing.id
+              ? {
+                  ...t,
+                  roomKey: targetRoomKey,
+                  unreadCount: 0,
+                  lastTimeText: '방금 전',
+                  messages: [...t.messages, message],
+                }
+              : t,
+          );
+        }
+        return [
+          {
+            ...draft,
+            roomKey: targetRoomKey,
+            unreadCount: 0,
+            lastTimeText: '방금 전',
+            messages: [message],
+          },
+          ...list,
+        ];
+      };
+
+      const nextList = applyAppend(chatThreadsRef.current);
+      chatThreadsRef.current = nextList;
+      try {
+        localStorage.setItem(STORAGE_KEYS.chats, JSON.stringify(nextList));
+      } catch {
+        // Ignore
+      }
+      setChatThreads((prev) => applyAppend(prev));
+    } else {
+      const applyExistingAppend = (list: ChatThread[]): ChatThread[] =>
+        list.map((t) =>
+          t.id === threadId
+            ? {
+                ...t,
+                unreadCount: 0,
+                lastTimeText: '방금 전',
+                messages: [...t.messages, message],
+              }
+            : t,
+        );
+      const nextList = applyExistingAppend(chatThreadsRef.current);
+      chatThreadsRef.current = nextList;
+      try {
+        localStorage.setItem(STORAGE_KEYS.chats, JSON.stringify(nextList));
+      } catch {
+        // Ignore
+      }
+      setChatThreads((prev) => applyExistingAppend(prev));
+    }
+
+    if (typeof message.ecoPayAmount === 'number') {
+      const paid = Math.max(0, message.ecoPayAmount);
+      if (paid > 0) {
+        setProfile((prev) => ({
+          ...prev,
+          ecoPayBalance: Math.max(0, (prev.ecoPayBalance ?? 50000) - paid),
+        }));
+      }
+      showToast(`가상 에코페이 ${paid.toLocaleString()}원 송금이 완료되었어요!`);
+    }
   };
 
   const handlePartnerReply = (threadId: string, ctx: PartnerReplyContext) => {
-    const target = chatThreads.find((t) => t.id === threadId);
+    const target = chatThreadsRef.current.find((t) => t.id === threadId);
     if (
       !target ||
       isSelfChatThread(target, profile.nickname) ||
@@ -1186,18 +1460,128 @@ export default function App() {
       return;
     }
     const partnerName = target.partnerName || '이웃';
-    const priceKrw = target.listingPriceKrw ?? 0;
     const linkedListing = listings.find((l) => l.id === target.listingId);
-    const resolvedCategory = linkedListing?.category ?? target.listingCategory;
+    const priceKrw = Math.max(0, linkedListing?.price_krw ?? target.listingPriceKrw ?? 0);
+    const resolvedCategory = linkedListing?.category ?? target.listingCategory ?? '무료나눔';
     const resolvedSellerName =
       linkedListing?.seller_name ?? target.sellerName ?? target.partnerName;
     const isGiver =
       resolvedCategory === '구함'
         ? resolvedSellerName !== profile.nickname
         : resolvedSellerName === profile.nickname;
+    const isPaidSale = priceKrw > 0 || resolvedCategory === '알뜰판매';
     const isFirstPartnerReply = !target.messages.some((m) => m.sender === 'partner');
 
-    setTimeout(() => {
+    // 1. Preserve 100% of deterministic trade / chip / door-promise / EcoPay / image / paid-vs-free guard replies
+    if (isDeterministicTradeContext(ctx, isPaidSale && !isGiver)) {
+      const replyDelayMs = ctx.ecoPayAmount !== undefined ? 1000 : 550;
+      setTimeout(() => {
+        const d = new Date();
+        const h = d.getHours();
+        const m = String(d.getMinutes()).padStart(2, '0');
+        const timeText = `${h >= 12 ? '오후' : '오전'} ${h % 12 === 0 ? 12 : h % 12}:${m}`;
+        const replyMsg: ChatMessage = {
+          id: `m-reply-${Date.now()}`,
+          sender: 'partner',
+          text: generatePartnerReply(ctx, partnerName, priceKrw, {
+            isGiver,
+            isFirstPartnerReply,
+            isPaidSale,
+          }),
+          timeText,
+        };
+        setChatThreads((prev) =>
+          prev.map((t) =>
+            t.id === threadId && t.status !== 'completed'
+              ? {
+                  ...t,
+                  lastTimeText: '방금 전',
+                  messages: [...t.messages, replyMsg],
+                }
+              : t,
+          ),
+        );
+      }, replyDelayMs);
+      return;
+    }
+
+    // 2. Real-time Gemini AI Free-Talk Neighbor Persona Reply (with recent 10-message context & typing indicator)
+    const userText = (ctx.text || '').trim();
+    const locationLabel =
+      linkedListing?.campus_zone || target.listingCampusZone || profile.district || '우리 동네';
+    const recentHistory = target.messages
+      .filter((m) => m.sender === 'me' || m.sender === 'partner')
+      .slice(-10)
+      .map((m) => ({
+        sender: m.sender === 'partner' ? 'partner' : 'me',
+        text: m.doorPromise
+          ? `문고리 비대면 약속 (${m.doorPromise.dayLabel} ${m.doorPromise.timeText}, ${m.doorPromise.locationText})`
+          : m.ecoPayAmount !== undefined
+            ? `에코페이 ${m.ecoPayAmount.toLocaleString()}원 송금 완료`
+            : m.imageUrl
+              ? '(사진 첨부)'
+              : m.text || '',
+      }))
+      .filter((item) => item.text.trim().length > 0);
+
+    setTypingThreadIds((prev) => ({ ...prev, [threadId]: true }));
+
+    void (async () => {
+      const startedAt = Date.now();
+      let replyText = '';
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 8000);
+
+      try {
+        const res = await fetch('/api/chat/reply', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            userMessage: userText,
+            partnerName,
+            location: locationLabel,
+            listing: {
+              title: target.listingTitle,
+              category: resolvedCategory,
+              priceKrw,
+              location: locationLabel,
+              sellerName: resolvedSellerName,
+            },
+            isGiver,
+            history: recentHistory,
+          }),
+        });
+        if (res.ok) {
+          const data = (await res.json().catch(() => null)) as { reply?: string } | null;
+          if (data?.reply && data.reply.trim()) {
+            replyText = data.reply.trim();
+          }
+        }
+      } catch {
+        // Fallback smoothly to contextual free-talk reply below
+      } finally {
+        clearTimeout(timer);
+      }
+
+      if (!replyText) {
+        replyText = generateFreeTalkFallback(
+          userText,
+          partnerName,
+          target.listingTitle,
+          locationLabel,
+          isGiver,
+          priceKrw,
+          isPaidSale,
+        );
+      }
+
+      // Keep natural typing bubble visible for ~0.85s minimum
+      const elapsed = Date.now() - startedAt;
+      if (elapsed < 850) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 850 - elapsed));
+      }
+
       const d = new Date();
       const h = d.getHours();
       const m = String(d.getMinutes()).padStart(2, '0');
@@ -1205,15 +1589,20 @@ export default function App() {
       const replyMsg: ChatMessage = {
         id: `m-reply-${Date.now()}`,
         sender: 'partner',
-        text: generatePartnerReply(ctx, partnerName, priceKrw, {
-          isGiver,
-          isFirstPartnerReply,
-        }),
+        text: replyText,
         timeText,
       };
+
+      setTypingThreadIds((prev) => {
+        if (!prev[threadId]) return prev;
+        const next = { ...prev };
+        delete next[threadId];
+        return next;
+      });
+
       setChatThreads((prev) =>
         prev.map((t) =>
-          t.id === threadId
+          t.id === threadId && t.status !== 'completed'
             ? {
                 ...t,
                 lastTimeText: '방금 전',
@@ -1222,12 +1611,58 @@ export default function App() {
             : t,
         ),
       );
-    }, 550);
+    })();
   };
 
   const handleDeleteChatThread = (threadId: string) => {
+    const targetThread =
+      chatThreadsRef.current.find((t) => t.id === threadId) ??
+      (draftChatThreadRef.current?.id === threadId ? draftChatThreadRef.current : undefined);
+    const targetRoomKey = targetThread
+      ? targetThread.roomKey || buildChatRoomKey(targetThread.listingId, targetThread.partnerName)
+      : '';
+
+    const draft = draftChatThreadRef.current;
+    if (draft) {
+      const draftRoomKey = draft.roomKey || buildChatRoomKey(draft.listingId, draft.partnerName);
+      if (draft.id === threadId || (targetRoomKey && draftRoomKey === targetRoomKey)) {
+        draftChatThreadRef.current = null;
+        setDraftChatThread(null);
+      }
+    }
+
+    if (activeChatThreadId === threadId) {
+      setActiveChatThreadId('');
+    }
+
+    setTypingThreadIds((prev) => {
+      if (!prev[threadId]) return prev;
+      const next = { ...prev };
+      delete next[threadId];
+      return next;
+    });
+
+    const filterRemaining = (list: ChatThread[]) =>
+      list.filter((t) => {
+        if (t.id === threadId) return false;
+        if (targetRoomKey) {
+          const key = t.roomKey || buildChatRoomKey(t.listingId, t.partnerName);
+          if (key === targetRoomKey) return false;
+        }
+        return true;
+      });
+
+    const nextImmediate = filterRemaining(chatThreadsRef.current);
+    chatThreadsRef.current = nextImmediate;
+    try {
+      localStorage.setItem(STORAGE_KEYS.chats, JSON.stringify(nextImmediate));
+    } catch {
+      // Ignore
+    }
+
     setChatThreads((prev) => {
-      const next = prev.filter((t) => t.id !== threadId);
+      const next = filterRemaining(prev);
+      chatThreadsRef.current = next;
       try {
         localStorage.setItem(STORAGE_KEYS.chats, JSON.stringify(next));
       } catch {
@@ -1235,11 +1670,11 @@ export default function App() {
       }
       return next;
     });
-    showToast('채팅방이 삭제되었습니다.');
+    showToast('채팅방에서 나갔습니다.');
   };
 
   const handleCompleteShare = (threadId: string) => {
-    const target = chatThreads.find((t) => t.id === threadId);
+    const target = chatThreadsRef.current.find((t) => t.id === threadId);
     if (!target || target.status === 'completed') return;
 
     const linkedListing = listings.find((l) => l.id === target.listingId);
@@ -1365,9 +1800,16 @@ export default function App() {
     (detailFallbackListing?.id === selectedListingId ? detailFallbackListing : undefined) ??
     listings[0] ??
     FALLBACK_LISTINGS[0];
-  const visibleChatThreads = chatThreads.filter((t) => !isSelfChatThread(t, profile.nickname));
+  const visibleChatThreads = deduplicateChatThreads(
+    chatThreads.filter((t) => !isSelfChatThread(t, profile.nickname)),
+  );
   const activeThread =
-    visibleChatThreads.find((t) => t.id === activeChatThreadId) ?? visibleChatThreads[0];
+    visibleChatThreads.find((t) => t.id === activeChatThreadId) ??
+    (draftChatThread &&
+    draftChatThread.id === activeChatThreadId &&
+    !isSelfChatThread(draftChatThread, profile.nickname)
+      ? draftChatThread
+      : undefined);
   const activeThreadListing = activeThread
     ? listings.find((l) => l.id === activeThread.listingId)
     : undefined;
@@ -1387,9 +1829,9 @@ export default function App() {
     screen === 'chat_list';
 
   return (
-    <div className="min-h-screen w-full bg-[#E5E7EB] flex items-center justify-center p-2 sm:p-4">
-      {/* Strict 390x844px Smartphone Mobile Frame */}
-      <div className="w-[390px] h-[844px] max-h-[95vh] rounded-[36px] shadow-2xl border-[6px] border-gray-900 bg-white overflow-hidden relative flex flex-col">
+    <div className="w-full h-[100dvh] md:min-h-screen bg-white md:bg-[#F2F4F7] flex items-center justify-center p-0 md:p-4 overflow-hidden">
+      {/* Responsive 9:19.5 Smartphone Frame on md+ / Native Fullscreen on Mobile */}
+      <div className="w-full h-[100dvh] rounded-none border-0 md:h-[844px] md:max-h-[92vh] md:w-auto md:max-w-[390px] md:aspect-[9/19.5] md:rounded-[44px] md:border-[10px] md:border-[#111827] md:shadow-2xl bg-white overflow-hidden relative flex flex-col">
         {showTopAppBar && (
           <TopAppBar
             unreadCount={unreadNotifCount}
@@ -1418,6 +1860,7 @@ export default function App() {
           </div>
         )}
 
+        <div className="flex-1 min-h-0 flex flex-col overflow-hidden relative">
         {screen === 'login' && (
           <LoginScreen
             onLogin={(email) => {
@@ -1491,18 +1934,15 @@ export default function App() {
         {screen === 'camera' && (
           <LiveCameraScreen
             profile={profile}
-            onClose={() => setScreen('home')}
+            isAnalyzing={Boolean(analysisOverlay)}
+            visionError={visionError}
+            onClearVisionError={() => setVisionError(null)}
+            onClose={() => {
+              setVisionError(null);
+              setScreen('home');
+            }}
             onAnalyzeImage={handleAnalyzeImage}
             onQuickClassifyResult={completeScanAndOpenDetail}
-            onOpenManualPicker={(notice) => {
-              setManualSearchQuery('');
-              setVisionRecoveryState({
-                open: true,
-                message:
-                  notice ||
-                  '사물을 직접 선택하면 우리 동네 기준 분리배출 방법을 바로 안내해 드릴게요.',
-              });
-            }}
           />
         )}
 
@@ -1615,9 +2055,11 @@ export default function App() {
                 showToast('내가 작성한 게시글에는 1:1 채팅을 열 수 없어요.');
                 return;
               }
-              setActiveChatThreadId(threadId);
+              draftChatThreadRef.current = null;
+              setDraftChatThread(null);
+              setActiveChatThreadId(chosen.id);
               setChatThreads((prev) =>
-                prev.map((t) => (t.id === threadId ? { ...t, unreadCount: 0 } : t)),
+                prev.map((t) => (t.id === chosen.id ? { ...t, unreadCount: 0 } : t)),
               );
               setScreen('chat_room');
             }}
@@ -1632,15 +2074,26 @@ export default function App() {
             thread={activeThread}
             listing={activeThreadListing}
             isListingCompleted={completedListingIds.includes(activeThread.listingId)}
+            isPartnerTyping={Boolean(typingThreadIds[activeThread.id])}
             profile={profile}
             openDoorPromiseInitially={openDoorOnChatEnter}
             onClearInitialDoorPromise={() => setOpenDoorOnChatEnter(false)}
-            onBack={() => setScreen('chat_list')}
+            onBack={() => {
+              if (draftChatThreadRef.current?.id === activeThread.id) {
+                draftChatThreadRef.current = null;
+                setDraftChatThread(null);
+              }
+              setScreen('chat_list');
+            }}
             onNavigate={setScreen}
             onOpenListingDetail={handleOpenListingFromChat}
             onSendMessage={handleSendMessage}
             onPartnerReply={handlePartnerReply}
             onCompleteShare={handleCompleteShare}
+            onLeaveThread={(threadId) => {
+              handleDeleteChatThread(threadId);
+              setScreen('chat_list');
+            }}
           />
         )}
 
@@ -1712,8 +2165,32 @@ export default function App() {
             onBack={() => setScreen('mypage')}
           />
         )}
+        </div>
 
         {showBottomNav && <BottomNav activeScreen={screen} onNavigate={setScreen} />}
+
+        {/* Instant 0ms Anti-Churn AI Vision Analysis Overlay */}
+        {analysisOverlay && (
+          <AnalysisProgressOverlay
+            previewUrl={analysisOverlay.previewUrl}
+            startedAt={analysisOverlay.startedAt}
+            onCancel={handleCancelAnalysis}
+          />
+        )}
+
+        {/* Human Subject Detected & Blocked Modal */}
+        {humanSubjectBlocked && (
+          <HumanSubjectBlockedModal
+            previewUrl={humanSubjectBlocked.previewUrl}
+            humanReason={humanSubjectBlocked.reason}
+            onClose={() => setHumanSubjectBlocked(null)}
+            onRetake={() => {
+              setHumanSubjectBlocked(null);
+              setVisionError(null);
+              setScreen('camera');
+            }}
+          />
+        )}
 
         {/* Global Notification Center Drawer */}
         {showNotifDrawer && (
@@ -1805,113 +2282,6 @@ export default function App() {
                     <p className="text-[12px] text-[#5C6660] leading-relaxed">{n.body}</p>
                   </button>
                 ))}
-              </div>
-            </div>
-          </div>
-        )}
-        {/* Vision Recognition Recovery / Manual Item Picker Modal */}
-        {visionRecoveryState?.open && (
-          <div className="absolute inset-0 z-50 bg-black/55 backdrop-blur-[1px] flex items-end justify-center">
-            <div className="w-full bg-white rounded-t-3xl p-5 shadow-2xl max-h-[85%] flex flex-col">
-              <div className="flex items-start justify-between gap-3 mb-3 shrink-0">
-                <div className="flex items-start gap-2.5 min-w-0">
-                  <div className="w-9 h-9 rounded-full bg-[#FFF7ED] text-[#EA580C] flex items-center justify-center shrink-0 mt-0.5">
-                    <AlertCircle className="w-5 h-5" />
-                  </div>
-                  <div className="min-w-0">
-                    <h3 className="text-[15.5px] font-extrabold text-[#141A17] leading-snug">
-                      품목 직접 선택 또는 다시 촬영
-                    </h3>
-                    <p className="text-[12.5px] text-[#5C6660] leading-relaxed mt-0.5">
-                      {visionRecoveryState.message}
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setVisionRecoveryState(null)}
-                  aria-label="닫기"
-                  className="w-8 h-8 flex items-center justify-center text-[#5C6660] cursor-pointer shrink-0"
-                >
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              {visionRecoveryState.imageDataUrl && (
-                <div className="mb-3 rounded-2xl border border-[#E5EBE7] bg-[#F7F9F8] p-2 flex items-center gap-3 shrink-0">
-                  <img
-                    src={visionRecoveryState.imageDataUrl}
-                    alt="촬영한 이미지"
-                    className="w-12 h-12 rounded-xl object-cover shrink-0 bg-[#E8ECEA]"
-                  />
-                  <div className="text-[12px] text-[#5C6660] leading-snug">
-                    방금 촬영한 사진과 함께 아래에서 품목을 고르면 바로 분리배출 방법을 확인할 수 있어요.
-                  </div>
-                </div>
-              )}
-
-              <div className="relative mb-3 shrink-0">
-                <Search className="w-4 h-4 text-[#8C9690] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={manualSearchQuery}
-                  onChange={(e) => setManualSearchQuery(e.target.value)}
-                  placeholder="품목명 검색 (예: 마우스, 충전기, 페트병, 종이박스)"
-                  className="w-full h-10 pl-9 pr-3 rounded-xl border border-[#DCE3DF] bg-[#F7F9F8] text-[13px] font-medium text-[#141A17] placeholder:text-[#8C9690] focus:outline-none focus:border-[#0A6E4E]"
-                />
-              </div>
-
-              <div className="overflow-y-auto space-y-2 pr-1 flex-1">
-                {MANUAL_DISPOSAL_CATALOG.filter((entry) => {
-                  const q = manualSearchQuery.trim().toLowerCase();
-                  if (!q) return true;
-                  return (
-                    entry.objectName.toLowerCase().includes(q) ||
-                    entry.keywords.toLowerCase().includes(q) ||
-                    entry.disposalCategory.toLowerCase().includes(q) ||
-                    entry.materialComposition.toLowerCase().includes(q)
-                  );
-                }).map((entry) => (
-                  <button
-                    key={entry.id}
-                    type="button"
-                    onClick={() => handleSelectManualEntry(entry)}
-                    className="w-full text-left p-3 rounded-2xl border border-[#E5EBE7] bg-white hover:border-[#0A6E4E] hover:bg-[#F2FAF6] transition-colors cursor-pointer"
-                  >
-                    <div className="flex items-center justify-between gap-2 mb-1">
-                      <span className="text-[13.5px] font-extrabold text-[#141A17]">
-                        {entry.objectName}
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full bg-[#EAF7F1] text-[#0A6E4E] text-[11px] font-bold shrink-0">
-                        {entry.disposalCategory}
-                      </span>
-                    </div>
-                    <p className="text-[11.5px] text-[#5C6660] truncate">
-                      소재: {entry.materialComposition}
-                    </p>
-                  </button>
-                ))}
-              </div>
-
-              <div className="pt-3 mt-3 border-t border-[#E5EBE7] grid grid-cols-2 gap-2.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setVisionRecoveryState(null)}
-                  className="h-11 rounded-xl border border-[#DCE3DF] bg-white text-[#141A17] font-bold text-[13.5px] cursor-pointer"
-                >
-                  닫기
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setVisionRecoveryState(null);
-                    setScreen('camera');
-                  }}
-                  className="h-11 rounded-xl bg-[#0A6E4E] hover:bg-[#085C41] text-white font-bold text-[13.5px] flex items-center justify-center gap-1.5 cursor-pointer"
-                >
-                  <Camera className="w-4 h-4" />
-                  <span>다시 촬영하기</span>
-                </button>
               </div>
             </div>
           </div>

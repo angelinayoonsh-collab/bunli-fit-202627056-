@@ -30,3 +30,23 @@
   background: rgba(255, 255, 255, 0.72) !important;
   padding: 1px 5px !important;
 }
+
+@keyframes scanLaserSweep {
+  0% {
+    top: 6%;
+    opacity: 0.85;
+  }
+  50% {
+    top: 90%;
+    opacity: 1;
+  }
+  100% {
+    top: 6%;
+    opacity: 0.85;
+  }
+}
+
+.animate-scan-laser {
+  animation: scanLaserSweep 1.6s ease-in-out infinite;
+}
+

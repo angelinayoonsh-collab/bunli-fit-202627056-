@@ -27,6 +27,7 @@ export type MaterialCategory =
   | '비닐류'
   | '금속·캔·유리병류'
   | '의류·원단'
+  | '대형폐기물'
   | '가구·대형폐기물'
   | '일반쓰레기(종량제봉투)'
   | '음식물 쓰레기 및 일반쓰레기';
@@ -36,6 +37,8 @@ export interface Listing {
   id: string;
   title: string;
   price_krw: number;
+  min_price_krw?: number;
+  max_price_krw?: number;
   category: ListingCategory;
   seller_name: string;
   campus_zone: string;
@@ -65,12 +68,14 @@ export interface UserProfile {
   fineSavedManwon: number;
   circularTemp: number;
   pushReminder: boolean;
+  ecoPayBalance?: number;
 }
 
 export interface ScanResult {
   id: string;
   imageUrl: string;
   item_name: string;
+  visualReason?: string;
   step1_identifiedObject?: string;
   step2_materialComposition?: string;
   step3_disposalCategory?: string;
@@ -102,6 +107,7 @@ export interface DoorPromiseData {
 
 export interface PartnerReplyContext {
   text?: string;
+  isQuickChip?: boolean;
   doorPromise?: DoorPromiseData;
   ecoPayAmount?: number;
   hasImage?: boolean;
@@ -119,9 +125,12 @@ export interface ChatMessage {
 
 export interface ChatThread {
   id: string;
+  roomKey?: string;
   listingId: string;
   listingTitle: string;
   listingPriceKrw: number;
+  listingMinPriceKrw?: number;
+  listingMaxPriceKrw?: number;
   listingImageUrl: string | null;
   sellerName?: string;
   listingCategory?: ListingCategory;

@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Plus,
+  Minus,
   Crosshair,
   AlertTriangle,
   Trash2,
@@ -23,42 +24,32 @@ interface TopSegmentedTabsProps {
 }
 
 const TopSegmentedTabs: React.FC<TopSegmentedTabsProps> = ({ active, onNavigate }) => {
+  const tabs: Array<{ id: 'calendar' | 'map' | 'fines'; label: string }> = [
+    { id: 'calendar', label: '수거 요일 달력' },
+    { id: 'map', label: '수거함·쓰레기장' },
+    { id: 'fines', label: '동네 과태료' },
+  ];
+
   return (
     <header className="px-4 pt-4 pb-2 bg-white shrink-0">
-      <div className="p-1 rounded-full bg-[#F2F5F3] border border-[#E5EBE7] grid grid-cols-3 gap-1">
-        <button
-          type="button"
-          onClick={() => onNavigate('calendar')}
-          className={`h-9 rounded-full text-[12.5px] font-bold whitespace-nowrap transition-all cursor-pointer ${
-            active === 'calendar'
-              ? 'bg-white text-[#0A6E4E] shadow-xs'
-              : 'text-[#5C6660] hover:text-[#141A17]'
-          }`}
-        >
-          수거 요일 달력
-        </button>
-        <button
-          type="button"
-          onClick={() => onNavigate('map')}
-          className={`h-9 rounded-full text-[12.5px] font-bold whitespace-nowrap transition-all cursor-pointer ${
-            active === 'map'
-              ? 'bg-white text-[#0A6E4E] shadow-xs'
-              : 'text-[#5C6660] hover:text-[#141A17]'
-          }`}
-        >
-          쓰레기장·수거함 지도
-        </button>
-        <button
-          type="button"
-          onClick={() => onNavigate('fines')}
-          className={`h-9 rounded-full text-[12.5px] font-bold whitespace-nowrap transition-all cursor-pointer ${
-            active === 'fines'
-              ? 'bg-white text-[#C83E3B] shadow-xs'
-              : 'text-[#5C6660] hover:text-[#141A17]'
-          }`}
-        >
-          동네 과태료 안내
-        </button>
+      <div className="w-full bg-[#F3F4F6] p-1 rounded-2xl grid grid-cols-3 gap-1">
+        {tabs.map((tab) => {
+          const isActive = active === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => onNavigate(tab.id)}
+              className={`w-full min-w-0 px-1.5 py-2.5 rounded-xl flex items-center justify-center text-center leading-tight break-keep whitespace-normal text-[11.5px] sm:text-xs tracking-tight transition-all cursor-pointer ${
+                isActive
+                  ? 'bg-white shadow-sm text-[#111827] font-bold'
+                  : 'text-[#5C6660] hover:text-[#111827] font-medium'
+              }`}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
     </header>
   );
@@ -282,6 +273,8 @@ export const MapScreen: React.FC<MapScreenProps> = ({ profile, onNavigate }) => 
   const [filter, setFilter] = useState<BinFilter>('전체');
   const [satellite, setSatellite] = useState(false);
   const [showNavSheet, setShowNavSheet] = useState(false);
+  const [currentZoom, setCurrentZoom] = useState(16);
+  const [zoomBounds, setZoomBounds] = useState({ min: 3, max: 19 });
 
   const bins = useMemo(
     () => buildBinsForLocation(profile.dong, profile.lat, profile.lon),
@@ -314,8 +307,13 @@ export const MapScreen: React.FC<MapScreenProps> = ({ profile, onNavigate }) => 
     const map = L.map(mapContainerRef.current, {
       center: [profile.lat, profile.lon],
       zoom: 16,
+      minZoom: 3,
+      maxZoom: 19,
       zoomControl: false,
+      attributionControl: false,
     });
+
+    L.control.attribution({ position: 'bottomleft', prefix: 'Leaflet' }).addTo(map);
 
     const streetLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '© OpenStreetMap',
@@ -325,7 +323,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({ profile, onNavigate }) => 
     const satLayer = L.tileLayer(
       'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
       {
-        attribution: '© Esri World Imagery',
+        attribution: '© Esri',
         maxZoom: 19,
       },
     );
@@ -338,7 +336,16 @@ export const MapScreen: React.FC<MapScreenProps> = ({ profile, onNavigate }) => 
     satLayerRef.current = satLayer;
     markersLayerRef.current = markersGroup;
 
+    setCurrentZoom(map.getZoom());
+    setZoomBounds({ min: map.getMinZoom(), max: map.getMaxZoom() });
+
+    const handleZoomEnd = () => {
+      setCurrentZoom(map.getZoom());
+    };
+    map.on('zoomend', handleZoomEnd);
+
     return () => {
+      map.off('zoomend', handleZoomEnd);
       map.remove();
       mapInstanceRef.current = null;
     };
@@ -401,13 +408,13 @@ export const MapScreen: React.FC<MapScreenProps> = ({ profile, onNavigate }) => 
       <TopSegmentedTabs active="map" onNavigate={onNavigate} />
 
       {/* Filter Row */}
-      <div className="px-4 py-2 flex items-center gap-2 overflow-x-auto no-scrollbar shrink-0">
+      <div className="px-4 py-1 flex items-center gap-1.5 overflow-x-auto no-scrollbar shrink-0">
         {filterChips.map((chip) => (
           <button
             key={chip}
             type="button"
             onClick={() => setFilter(chip)}
-            className={`px-3.5 py-1.5 rounded-full text-[12px] font-bold whitespace-nowrap shrink-0 border cursor-pointer transition-colors ${
+            className={`shrink-0 whitespace-nowrap px-3 py-1.5 rounded-full text-xs font-bold border cursor-pointer transition-colors ${
               filter === chip
                 ? 'bg-[#064E38] text-white border-[#064E38]'
                 : 'bg-white text-[#5C6660] border-[#DCE3DF]'
@@ -437,21 +444,41 @@ export const MapScreen: React.FC<MapScreenProps> = ({ profile, onNavigate }) => 
             🛰️ {satellite ? '일반지도' : '위성지도'}
           </button>
 
-          {/* Zoom + & Recenter Controls Bottom-Right */}
-          <div className="absolute bottom-3 right-3 z-20 flex flex-col gap-2">
-            <button
-              type="button"
-              onClick={() => mapInstanceRef.current?.zoomIn()}
-              aria-label="지도 확대"
-              className="w-9 h-9 rounded-full bg-white border border-[#DCE3DF] shadow-md flex items-center justify-center text-[#141A17] cursor-pointer hover:bg-[#F7F9F8]"
-            >
-              <Plus className="w-4 h-4" />
-            </button>
+          {/* Zoom +/- & Recenter Controls Bottom-Right */}
+          <div className="absolute bottom-3 right-3 z-[400] flex flex-col items-center">
+            <div className="bg-white/95 backdrop-blur-sm rounded-2xl shadow-md border border-gray-200 overflow-hidden flex flex-col">
+              <button
+                type="button"
+                disabled={currentZoom >= zoomBounds.max}
+                onClick={() => mapInstanceRef.current?.zoomIn()}
+                aria-label="지도 확대"
+                className={`w-10 h-10 flex items-center justify-center text-lg font-bold text-gray-800 border-b border-gray-200 transition-colors ${
+                  currentZoom >= zoomBounds.max
+                    ? 'opacity-40 cursor-not-allowed'
+                    : 'active:bg-gray-100 hover:bg-gray-50 cursor-pointer'
+                }`}
+              >
+                <Plus className="w-4 h-4 stroke-[2.5]" />
+              </button>
+              <button
+                type="button"
+                disabled={currentZoom <= zoomBounds.min}
+                onClick={() => mapInstanceRef.current?.zoomOut()}
+                aria-label="지도 축소"
+                className={`w-10 h-10 flex items-center justify-center text-lg font-bold text-gray-800 transition-colors ${
+                  currentZoom <= zoomBounds.min
+                    ? 'opacity-40 cursor-not-allowed'
+                    : 'active:bg-gray-100 hover:bg-gray-50 cursor-pointer'
+                }`}
+              >
+                <Minus className="w-4 h-4 stroke-[2.5]" />
+              </button>
+            </div>
             <button
               type="button"
               onClick={() => mapInstanceRef.current?.setView([profile.lat, profile.lon], 16)}
               aria-label="내 위치로 이동"
-              className="w-9 h-9 rounded-full bg-white border border-[#DCE3DF] shadow-md flex items-center justify-center text-[#0A6E4E] cursor-pointer hover:bg-[#F7F9F8]"
+              className="mt-2 w-10 h-10 rounded-full bg-white/95 backdrop-blur-sm shadow-md border border-gray-200 flex items-center justify-center text-[#0A6E4E] cursor-pointer hover:bg-gray-50 active:bg-gray-100 transition-colors"
             >
               <Crosshair className="w-4 h-4" />
             </button>

@@ -15,14 +15,14 @@ import {
   HeartHandshake,
   Loader2,
   Leaf,
+  Minus,
+  Plus,
+  ZoomIn,
+  ExternalLink,
 } from 'lucide-react';
 import { MaterialCategory, ScanResult, ScreenId, UserProfile } from '../types';
 import { VISUAL_ASSETS } from '../data/mockVisuals';
-import {
-  compressImageFileToJpeg640,
-  compressSourceToJpeg640,
-  readFileAsDataUrlPayload,
-} from '../utils/imageVision';
+import { compressSourceToJpeg320 } from '../utils/imageVision';
 
 export interface ImageAnalysisPayload {
   dataUrl: string;
@@ -30,6 +30,260 @@ export interface ImageAnalysisPayload {
   mimeType: string;
   fileName?: string;
 }
+
+interface AnalysisProgressOverlayProps {
+  previewUrl: string;
+  startedAt: number;
+  onCancel: () => void;
+}
+
+export const AnalysisProgressOverlay: React.FC<AnalysisProgressOverlayProps> = ({
+  previewUrl,
+  startedAt,
+  onCancel,
+}) => {
+  const [elapsedMs, setElapsedMs] = useState<number>(() => Math.max(0, Date.now() - startedAt));
+
+  useEffect(() => {
+    setElapsedMs(Math.max(0, Date.now() - startedAt));
+    const timer = setInterval(() => {
+      setElapsedMs(Math.max(0, Date.now() - startedAt));
+    }, 60);
+    return () => clearInterval(timer);
+  }, [startedAt]);
+
+  // Smoothly progress 0% -> 40% -> 80% -> 95%
+  const progressPercent = (() => {
+    if (elapsedMs <= 550) {
+      return Math.round((elapsedMs / 550) * 40);
+    }
+    if (elapsedMs <= 1600) {
+      return Math.round(40 + ((elapsedMs - 550) / 1050) * 40);
+    }
+    if (elapsedMs <= 4200) {
+      return Math.round(80 + ((elapsedMs - 1600) / 2600) * 15);
+    }
+    return 95;
+  })();
+
+  const statusMessage =
+    elapsedMs < 1500
+      ? '🔍 AI가 사진 속 물건의 정체를 파악하고 있어요...'
+      : elapsedMs < 3500
+        ? '♻️ 사물의 재질과 우리 동네 분리배출 기준을 매칭 중이에요!'
+        : '✨ 거의 다 됐어요! 정확한 버리는 방법을 정리하고 있으니 잠시만 기다려 주세요.';
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="AI 실시간 사물 판독 진행 중"
+      className="absolute inset-0 z-[80] bg-black/75 backdrop-blur-md flex flex-col items-center justify-center px-6 py-8 text-white pointer-events-auto select-none"
+    >
+      {/* Thumbnail with animated emerald laser scan line & spinner */}
+      <div className="relative w-52 h-52 rounded-[26px] overflow-hidden border-2 border-[#40916C]/80 shadow-2xl bg-[#101814] mb-6">
+        {previewUrl ? (
+          <img
+            src={previewUrl}
+            alt="판독 중인 촬영 사진"
+            className="w-full h-full object-cover opacity-90"
+          />
+        ) : (
+          <div className="w-full h-full bg-[#192820]" />
+        )}
+        <div className="absolute inset-0 bg-gradient-to-b from-black/20 via-transparent to-black/35 pointer-events-none" />
+
+        {/* Sweeping Emerald Laser Scan Line */}
+        <div className="animate-scan-laser absolute left-0 right-0 pointer-events-none">
+          <div className="h-[3px] w-full bg-gradient-to-r from-transparent via-[#34D399] to-transparent shadow-[0_0_16px_4px_rgba(52,211,153,0.75)]" />
+          <div className="h-6 -mt-3 w-full bg-gradient-to-b from-[#2D6A4F]/0 via-[#40916C]/35 to-[#2D6A4F]/0" />
+        </div>
+
+        {/* Center Spinner Badge */}
+        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+          <div className="w-12 h-12 rounded-full bg-black/60 backdrop-blur-sm border border-[#40916C]/70 flex items-center justify-center shadow-lg">
+            <Loader2 className="w-6 h-6 text-[#34D399] animate-spin" />
+          </div>
+        </div>
+
+        {/* Corner Brackets */}
+        <span className="absolute top-2.5 left-2.5 w-4 h-4 border-t-[3px] border-l-[3px] border-[#34D399] rounded-tl-md" />
+        <span className="absolute top-2.5 right-2.5 w-4 h-4 border-t-[3px] border-r-[3px] border-[#34D399] rounded-tr-md" />
+        <span className="absolute bottom-2.5 left-2.5 w-4 h-4 border-b-[3px] border-l-[3px] border-[#34D399] rounded-bl-md" />
+        <span className="absolute bottom-2.5 right-2.5 w-4 h-4 border-b-[3px] border-r-[3px] border-[#34D399] rounded-br-md" />
+      </div>
+
+      {/* Live Progress Bar & Percentage */}
+      <div className="w-full max-w-[290px] mb-4">
+        <div className="flex items-center justify-between text-[12px] font-bold mb-1.5 px-0.5">
+          <span className="text-[#A7F3D0] inline-flex items-center gap-1.5">
+            <Sparkles className="w-3.5 h-3.5 text-[#34D399]" />
+            실시간 AI 비전 분석
+          </span>
+          <span className="text-white tabular-nums font-extrabold">{progressPercent}%</span>
+        </div>
+        <div className="w-full h-2.5 rounded-full bg-white/15 overflow-hidden p-[1px]">
+          <svg
+            viewBox="0 0 100 6"
+            preserveAspectRatio="none"
+            className="w-full h-full rounded-full block"
+          >
+            <defs>
+              <linearGradient id="ecoProgressGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stopColor="#2D6A4F" />
+                <stop offset="60%" stopColor="#40916C" />
+                <stop offset="100%" stopColor="#34D399" />
+              </linearGradient>
+            </defs>
+            <rect
+              x="0"
+              y="0"
+              width={progressPercent}
+              height="6"
+              rx="3"
+              fill="url(#ecoProgressGrad)"
+            />
+          </svg>
+        </div>
+      </div>
+
+      {/* Elapsed-time Dynamic Reassurance Message */}
+      <p className="text-[14.5px] font-extrabold text-white text-center leading-snug max-w-[300px] min-h-[44px] flex items-center justify-center mb-2">
+        {statusMessage}
+      </p>
+
+      <p className="text-[12px] text-white/70 text-center mb-6">
+        페이지를 벗어나지 마세요. 곧 판독 결과가 표시됩니다.
+      </p>
+
+      <button
+        type="button"
+        onClick={onCancel}
+        className="px-5 py-2.5 rounded-full bg-white/12 hover:bg-white/22 active:scale-95 border border-white/25 text-white/95 text-[13px] font-bold transition-all cursor-pointer"
+      >
+        분석 취소하기
+      </button>
+    </div>
+  );
+};
+
+interface HumanSubjectBlockedModalProps {
+  previewUrl?: string;
+  humanReason?: string;
+  onRetake: () => void;
+  onClose?: () => void;
+}
+
+const HUMAN_EXTERNAL_LINKS = [
+  {
+    label: '✨ Gemini(제미나이)에게 물어보기',
+    url: 'https://gemini.google.com/app',
+    className:
+      'border-[#C7D2FE] bg-[#EEF2FF] hover:bg-[#E0E7FF] text-[#3730A3]',
+  },
+  {
+    label: '🤖 ChatGPT에게 물어보기',
+    url: 'https://chatgpt.com/',
+    className:
+      'border-[#DCE3DF] bg-[#F7F9F8] hover:bg-[#ECF1EE] text-[#141A17]',
+  },
+  {
+    label: '🔍 Google 렌즈 · 이미지 검색으로 이동',
+    url: 'https://lens.google.com/',
+    className:
+      'border-[#DBEAFE] bg-[#EFF6FF] hover:bg-[#E0EEFF] text-[#1D4ED8]',
+  },
+  {
+    label: '🟢 네이버 스마트렌즈 · 검색으로 이동',
+    url: 'https://m.search.naver.com/search.naver?query=%EB%84%A4%EC%9D%B4%EB%B2%84+%EC%8A%A4%EB%A7%88%ED%8A%B8%EB%A0%8C%EC%A6%88',
+    className:
+      'border-[#CBEBD8] bg-[#F1FBF5] hover:bg-[#E4F7EC] text-[#047857]',
+  },
+] as const;
+
+export const HumanSubjectBlockedModal: React.FC<HumanSubjectBlockedModalProps> = ({
+  previewUrl,
+  humanReason,
+  onRetake,
+  onClose,
+}) => {
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="human-blocked-title"
+      className="absolute inset-0 z-[85] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
+    >
+      <div className="w-full max-w-[344px] max-h-[92%] overflow-y-auto no-scrollbar rounded-3xl bg-white p-5 shadow-2xl border border-[#E5EBE7] space-y-3.5 relative">
+        {onClose && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="안내 닫기"
+            className="absolute top-3.5 right-3.5 w-8 h-8 rounded-full bg-[#F2F5F3] hover:bg-[#E5EBE7] text-[#5C6660] flex items-center justify-center cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        )}
+
+        <div className="flex flex-col items-center text-center pt-1">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#FEF2F2] border border-[#FECACA] text-[#DC2626] text-[12px] font-extrabold mb-2.5">
+            🚫 인물 인식 제한
+          </span>
+
+          {previewUrl && (
+            <div className="w-16 h-16 rounded-2xl overflow-hidden border border-[#E5EBE7] mb-2.5 shadow-xs bg-[#F7F9F8]">
+              <img
+                src={previewUrl}
+                alt="촬영된 이미지 미리보기"
+                className="w-full h-full object-cover"
+              />
+            </div>
+          )}
+
+          <h3
+            id="human-blocked-title"
+            className="text-[18px] font-extrabold text-[#141A17] leading-snug mb-1.5"
+          >
+            실제 인물은 분석할 수 없어요
+          </h3>
+          <p className="text-[12.5px] text-[#4B5563] leading-relaxed break-keep">
+            분리핏은 사물의 재질과 분리배출 방법만 안내하는 앱이라 실제 사람(얼굴) 사진은 분석할 수 없어요. 인물 정보나 다른 질문이 필요하시다면 아래 외부 AI 또는 이미지 검색 서비스를 이용해 직접 물어보세요!
+          </p>
+          {humanReason && (
+            <p className="mt-1.5 text-[11px] font-semibold text-[#6B756F]">
+              감지 사유: {humanReason}
+            </p>
+          )}
+        </div>
+
+        <div className="space-y-2 pt-0.5">
+          {HUMAN_EXTERNAL_LINKS.map((item) => (
+            <a
+              key={item.url}
+              href={item.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`w-full min-h-[42px] px-3.5 py-2 rounded-xl border font-bold text-[12.5px] flex items-center justify-between gap-2 transition-colors ${item.className}`}
+            >
+              <span className="truncate">{item.label}</span>
+              <ExternalLink className="w-4 h-4 shrink-0 opacity-80" />
+            </a>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={onRetake}
+          className="w-full h-11 rounded-xl bg-[#0A6E4E] hover:bg-[#085C41] text-white font-extrabold text-[13.5px] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+        >
+          <Camera className="w-4 h-4" />
+          <span>다른 사물 다시 촬영하기</span>
+        </button>
+      </div>
+    </div>
+  );
+};
 
 type QuickMaterialKey =
   | 'pet'
@@ -43,29 +297,39 @@ type QuickMaterialKey =
 
 interface LiveCameraScreenProps {
   profile: UserProfile;
+  isAnalyzing?: boolean;
+  visionError?: string | null;
+  onClearVisionError?: () => void;
   onClose: () => void;
-  onAnalyzeImage: (payload: ImageAnalysisPayload) => Promise<void>;
+  onAnalyzeImage: (input: File | ImageAnalysisPayload) => Promise<void>;
   onQuickClassifyResult: (result: ScanResult) => void;
-  onOpenManualPicker?: (notice?: string) => void;
 }
+
+const ZOOM_PRESETS = [1.0, 1.5, 2.0, 3.0] as const;
 
 export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
   profile,
+  isAnalyzing = false,
+  visionError,
+  onClearVisionError,
   onClose,
   onAnalyzeImage,
   onQuickClassifyResult,
-  onOpenManualPicker,
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const nativeCameraInputRef = useRef<HTMLInputElement>(null);
+  const videoTrackRef = useRef<MediaStreamTrack | null>(null);
+  const hwZoomRangeRef = useRef<{ min: number; max: number } | null>(null);
 
   const [cameraReady, setCameraReady] = useState(false);
   const [isVirtualPreview, setIsVirtualPreview] = useState(false);
   const [flashOn, setFlashOn] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const [showQuickModal, setShowQuickModal] = useState(false);
+  const [zoomLevel, setZoomLevel] = useState<number>(1.0);
+  const [appliedHwZoom, setAppliedHwZoom] = useState<number>(1.0);
 
   // 3-step quick O/X modal state
   const [qStep, setQStep] = useState<1 | 2 | 3>(1);
@@ -91,6 +355,25 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
           stream.getTracks().forEach((t) => t.stop());
           return;
         }
+        const track = stream.getVideoTracks()[0] || null;
+        videoTrackRef.current = track;
+        if (track && typeof track.getCapabilities === 'function') {
+          try {
+            const caps = track.getCapabilities() as MediaTrackCapabilities & {
+              zoom?: { min?: number; max?: number };
+            };
+            if (
+              caps?.zoom &&
+              typeof caps.zoom.min === 'number' &&
+              typeof caps.zoom.max === 'number' &&
+              caps.zoom.max > caps.zoom.min
+            ) {
+              hwZoomRangeRef.current = { min: caps.zoom.min, max: caps.zoom.max };
+            }
+          } catch {
+            hwZoomRangeRef.current = null;
+          }
+        }
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
           await videoRef.current.play();
@@ -109,26 +392,52 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
 
     return () => {
       active = false;
+      videoTrackRef.current = null;
+      hwZoomRangeRef.current = null;
       if (stream) {
         stream.getTracks().forEach((t) => t.stop());
       }
     };
   }, []);
 
-  const runWithScanAnimation = async (payload: ImageAnalysisPayload) => {
+  const handleZoomChange = (nextZoom: number) => {
+    const clamped = Number(Math.min(3.0, Math.max(1.0, nextZoom)).toFixed(1));
+    setZoomLevel(clamped);
+
+    const track = videoTrackRef.current;
+    const hwRange = hwZoomRangeRef.current;
+    if (track && hwRange && typeof track.applyConstraints === 'function') {
+      const targetHw = Math.min(hwRange.max, Math.max(hwRange.min, clamped));
+      track
+        .applyConstraints({
+          advanced: [{ zoom: targetHw } as MediaTrackConstraintSet & { zoom: number }],
+        })
+        .then(() => {
+          setAppliedHwZoom(targetHw);
+        })
+        .catch(() => {
+          setAppliedHwZoom(1.0);
+        });
+    } else {
+      setAppliedHwZoom(1.0);
+    }
+  };
+
+  const cssZoomScale = Math.max(1, zoomLevel / Math.max(1, appliedHwZoom));
+
+  const runImmediateAnalysis = async (input: File | ImageAnalysisPayload) => {
+    if (analyzing || isAnalyzing) return;
+    onClearVisionError?.();
     setAnalyzing(true);
     try {
-      await Promise.all([
-        new Promise<void>((resolve) => setTimeout(resolve, 800)),
-        onAnalyzeImage(payload),
-      ]);
+      await onAnalyzeImage(input);
     } finally {
       setAnalyzing(false);
     }
   };
 
   const handleCapture = async () => {
-    if (analyzing) return;
+    if (analyzing || isAnalyzing) return;
     const video = videoRef.current;
     if (
       cameraReady &&
@@ -138,13 +447,14 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
       video.videoHeight > 0
     ) {
       try {
-        const compressed = compressSourceToJpeg640(
+        const compressed = compressSourceToJpeg320(
           video,
           video.videoWidth,
           video.videoHeight,
           'camera_capture.jpg',
+          cssZoomScale,
         );
-        await runWithScanAnimation(compressed);
+        await runImmediateAnalysis(compressed);
         return;
       } catch {
         // Fall through to native camera chooser when canvas frame extraction fails
@@ -156,36 +466,14 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
       nativeCameraInputRef.current.click();
     } else if (fileInputRef.current) {
       fileInputRef.current.click();
-    } else {
-      onOpenManualPicker?.(
-        '카메라를 사용할 수 없는 환경입니다. 사물 사진을 업로드하거나 아래에서 품목을 직접 선택해 주세요.',
-      );
     }
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
-    if (!file || analyzing) return;
-    setAnalyzing(true);
-    try {
-      let compressed: ImageAnalysisPayload;
-      try {
-        compressed = await compressImageFileToJpeg640(file);
-      } catch {
-        compressed = await readFileAsDataUrlPayload(file);
-      }
-      await Promise.all([
-        new Promise<void>((resolve) => setTimeout(resolve, 800)),
-        onAnalyzeImage(compressed),
-      ]);
-    } catch {
-      onOpenManualPicker?.(
-        '선택한 이미지를 불러오지 못했습니다. 다른 사진으로 다시 시도하거나 아래에서 품목을 직접 선택해 주세요.',
-      );
-    } finally {
-      setAnalyzing(false);
-    }
+    if (!file || analyzing || isAnalyzing) return;
+    await runImmediateAnalysis(file);
   };
 
   const finishQuickQuestions = (reusable: boolean) => {
@@ -405,12 +693,16 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
 
   return (
     <div className="flex-1 bg-[#1B221E] text-white flex flex-col justify-between relative overflow-hidden">
-      {/* Live Camera Video Background */}
+      {/* Live Camera Video Background (zoomed smoothly with cssZoomScale) */}
       <video
         ref={videoRef}
         playsInline
         muted
-        className={`absolute inset-0 w-full h-full object-cover pointer-events-none transition-opacity ${
+        style={{
+          transform: `scale(${cssZoomScale})`,
+          transformOrigin: 'center center',
+        }}
+        className={`absolute inset-0 w-full h-full object-cover pointer-events-none transition-all duration-150 ${
           cameraReady ? 'opacity-90' : 'opacity-0'
         } ${flashOn ? 'brightness-125' : ''}`}
       />
@@ -420,9 +712,10 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
       <header className="relative z-30 px-4 pt-4 flex items-center justify-between gap-2">
         <button
           type="button"
+          disabled={analyzing || isAnalyzing}
           onClick={onClose}
           aria-label="카메라 닫기"
-          className="w-10 h-10 rounded-full bg-white/15 backdrop-blur-sm flex items-center justify-center text-white cursor-pointer hover:bg-white/25"
+          className="w-10 h-10 rounded-full bg-white/15 backdrop-blur-sm flex items-center justify-center text-white cursor-pointer hover:bg-white/25 disabled:opacity-50"
         >
           <X className="w-5 h-5" />
         </button>
@@ -433,9 +726,10 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
 
         <button
           type="button"
+          disabled={analyzing || isAnalyzing}
           onClick={() => setFlashOn((v) => !v)}
           aria-label="플래시 토글"
-          className={`w-10 h-10 rounded-full backdrop-blur-sm flex items-center justify-center cursor-pointer transition-colors ${
+          className={`w-10 h-10 rounded-full backdrop-blur-sm flex items-center justify-center cursor-pointer transition-colors disabled:opacity-50 ${
             flashOn ? 'bg-[#F59E0B] text-white' : 'bg-white/15 text-white hover:bg-white/25'
           }`}
         >
@@ -443,8 +737,28 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
         </button>
       </header>
 
+      {/* Real API / Network Error Diagnostic Banner (only shown on actual failure, never fake data) */}
+      {visionError && (
+        <div className="relative z-30 mx-4 mt-3 px-3.5 py-2.5 rounded-2xl bg-[#7F1D1D]/95 backdrop-blur-sm border border-[#FCA5A5]/40 text-white flex items-start justify-between gap-2.5">
+          <div className="text-[12px] leading-snug break-words min-w-0">
+            <div className="font-extrabold text-[#FECACA] mb-0.5">AI 판독 오류 진단</div>
+            <div className="text-white/95">{visionError}</div>
+          </div>
+          {onClearVisionError && (
+            <button
+              type="button"
+              onClick={onClearVisionError}
+              aria-label="오류 닫기"
+              className="w-6 h-6 rounded-full bg-white/15 flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Calm Virtual Viewfinder Preview Note (no red error alert!) */}
-      {isVirtualPreview && !cameraReady && (
+      {isVirtualPreview && !cameraReady && !visionError && (
         <div className="relative z-20 mx-4 mt-3 px-3.5 py-2 rounded-2xl bg-white/12 backdrop-blur-sm border border-white/15 text-white/95 flex items-center justify-center gap-2 pointer-events-none">
           <Sparkles className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
           <p className="text-[11.5px] font-semibold leading-snug text-center">
@@ -486,22 +800,69 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="px-3.5 py-1.5 rounded-full bg-[#0A6E4E] hover:bg-[#085C41] text-white text-[12px] font-bold cursor-pointer transition-colors"
+                    className="px-4 py-2 rounded-full bg-[#0A6E4E] hover:bg-[#085C41] text-white text-[12.5px] font-bold cursor-pointer transition-colors"
                   >
                     앨범에서 사진 선택
                   </button>
-                  {onOpenManualPicker && (
-                    <button
-                      type="button"
-                      onClick={() => onOpenManualPicker()}
-                      className="px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-[12px] font-bold cursor-pointer transition-colors"
-                    >
-                      품목 직접 선택
-                    </button>
-                  )}
                 </div>
               </div>
             ) : null}
+          </div>
+
+          {/* Zoom Level Control Bar right above guide message */}
+          <div className="pointer-events-auto mb-2.5 flex flex-col items-center gap-2">
+            <div className="inline-flex items-center gap-1 p-1 rounded-full bg-black/55 backdrop-blur-md border border-white/15">
+              {ZOOM_PRESETS.map((preset) => {
+                const isSelected = Math.abs(zoomLevel - preset) < 0.05;
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => handleZoomChange(preset)}
+                    className={`px-2.5 py-1 rounded-full text-[11.5px] font-extrabold tabular-nums transition-colors cursor-pointer ${
+                      isSelected
+                        ? 'bg-[#0A6E4E] text-white shadow-xs'
+                        : 'text-white/80 hover:text-white hover:bg-white/10'
+                    }`}
+                  >
+                    {preset.toFixed(1)}x
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="w-full max-w-[260px] px-3 py-1.5 rounded-full bg-black/45 backdrop-blur-sm border border-white/10 flex items-center gap-2">
+              <button
+                type="button"
+                aria-label="축소"
+                onClick={() => handleZoomChange(zoomLevel - 0.1)}
+                className="w-6 h-6 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-white cursor-pointer shrink-0"
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+              <input
+                type="range"
+                min={1}
+                max={3}
+                step={0.1}
+                value={zoomLevel}
+                onChange={(e) => handleZoomChange(Number(e.target.value))}
+                aria-label="카메라 확대 배율 조절"
+                className="flex-1 h-1.5 accent-[#10B981] cursor-pointer"
+              />
+              <button
+                type="button"
+                aria-label="확대"
+                onClick={() => handleZoomChange(zoomLevel + 0.1)}
+                className="w-6 h-6 rounded-full bg-white/15 hover:bg-white/25 flex items-center justify-center text-white cursor-pointer shrink-0"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+              <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-[#34D399] tabular-nums shrink-0 min-w-[34px] justify-end">
+                <ZoomIn className="w-3 h-3" />
+                {zoomLevel.toFixed(1)}x
+              </span>
+            </div>
           </div>
 
           <div className="mx-auto px-4 py-2 rounded-full bg-black/45 backdrop-blur-sm text-[12.5px] font-semibold text-white/95 text-center">
@@ -529,8 +890,9 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
         />
         <button
           type="button"
+          disabled={analyzing || isAnalyzing}
           onClick={() => fileInputRef.current?.click()}
-          className="flex flex-col items-center gap-1.5 cursor-pointer group touch-manipulation"
+          className="flex flex-col items-center gap-1.5 cursor-pointer group touch-manipulation disabled:opacity-50"
         >
           <div className="w-12 h-12 rounded-full bg-white/15 group-hover:bg-white/25 flex items-center justify-center">
             <ImageIcon className="w-5 h-5 text-white" />
@@ -543,9 +905,9 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
         <button
           type="button"
           onClick={handleCapture}
-          disabled={analyzing}
+          disabled={analyzing || isAnalyzing}
           aria-label="사진 촬영 및 AI 판독"
-          className="w-[74px] h-[74px] rounded-full border-[4px] border-white/60 p-1 flex items-center justify-center cursor-pointer active:scale-95 transition-transform touch-manipulation"
+          className="w-[74px] h-[74px] rounded-full border-[4px] border-white/60 p-1 flex items-center justify-center cursor-pointer active:scale-95 transition-transform touch-manipulation disabled:opacity-50"
         >
           <div className="w-full h-full rounded-full bg-[#0A6E4E] flex items-center justify-center">
             <Camera className="w-7 h-7 text-white" />
@@ -554,11 +916,12 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
 
         <button
           type="button"
+          disabled={analyzing || isAnalyzing}
           onClick={() => {
             setQStep(1);
             setShowQuickModal(true);
           }}
-          className="flex flex-col items-center gap-1.5 cursor-pointer group"
+          className="flex flex-col items-center gap-1.5 cursor-pointer group disabled:opacity-50"
         >
           <div className="w-12 h-12 rounded-full bg-white/15 group-hover:bg-white/25 flex items-center justify-center">
             <HelpCircle className="w-5 h-5 text-white" />
@@ -720,7 +1083,16 @@ export const DisposalDetailScreen: React.FC<DisposalDetailScreenProps> = ({
     typeof scanResult.isRecyclable === 'boolean'
       ? scanResult.isRecyclable
       : !primaryCategory.includes('일반쓰레기');
-  const isManualSelection = scanResult.id.startsWith('manual-') || scanResult.id.startsWith('quick-');
+  const isQuickClassification = scanResult.id.startsWith('quick-');
+  const naverSearchUrl = `https://search.naver.com/search.naver?query=${encodeURIComponent(
+    `${identifiedObject} 버리는 법`,
+  )}`;
+  const googleSearchUrl = `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(
+    `${identifiedObject} 분리배출`,
+  )}`;
+  const chatGptSearchUrl = `https://chatgpt.com/?q=${encodeURIComponent(
+    `"${identifiedObject}"의 정확한 재질과 한국 분리수거 배출 방법을 알려줘`,
+  )}`;
   const categoryBadgeStyle = primaryCategory.includes('일반쓰레기')
     ? 'bg-[#FEF2F2] text-[#C83E3B] border border-[#FADBD9]'
     : primaryCategory.includes('소형폐가전')
@@ -791,7 +1163,7 @@ export const DisposalDetailScreen: React.FC<DisposalDetailScreenProps> = ({
             ) : (
               <div className="w-full h-full bg-gradient-to-br from-[#EAF7F1] to-[#D7EDE2] flex flex-col items-center justify-center gap-2 text-[#0A6E4E]">
                 <Camera className="w-10 h-10 opacity-75" />
-                <span className="text-[13px] font-extrabold">직접 선택한 품목</span>
+                <span className="text-[13px] font-extrabold">촬영한 사물</span>
               </div>
             )}
             <button
@@ -806,26 +1178,31 @@ export const DisposalDetailScreen: React.FC<DisposalDetailScreenProps> = ({
             <div className="flex items-center gap-1.5 text-[12px] font-bold text-[#0A6E4E] min-w-0">
               <Sparkles className="w-4 h-4 shrink-0" />
               <span className="truncate">
-                {isManualSelection ? '직접 선택 완료' : 'AI 3단계 비전 판독 완료'} ·{' '}
+                {isQuickClassification ? '3초 질문 판별 완료' : 'AI 비전 정밀 판독 완료'} ·{' '}
                 {district ? `${district} 기준` : '우리 동네 기준'}
               </span>
             </div>
             <span className="px-2.5 py-1 rounded-full bg-[#EAF7F1] text-[#0A6E4E] text-[12px] font-extrabold tabular-nums shrink-0">
-              {isManualSelection
-                ? '직접 선택'
+              {isQuickClassification
+                ? '간편 판별'
                 : `신뢰도 ${Number(scanResult.confidence.toFixed(1))}%`}
             </span>
           </div>
         </div>
 
-        {/* 1단계 사물 식별 + [분류] + [소재] Card */}
+        {/* 1단계 사물 식별(objectName + visualReason) + [분류] + [소재] Card */}
         <div className="rounded-2xl bg-white border border-[#E5EBE7] p-4">
           <div className="text-[11.5px] font-bold text-[#0A6E4E] mb-1">
             AI가 인식한 사물
           </div>
-          <h2 className="text-[22px] font-extrabold text-[#141A17] leading-snug mb-2.5">
+          <h2 className="text-[24px] font-extrabold text-[#141A17] leading-snug mb-1.5">
             {identifiedObject}
           </h2>
+          {scanResult.visualReason && (
+            <p className="text-[13px] font-medium text-[#3E4943] leading-relaxed mb-3 bg-[#F7F9F8] border border-[#E5EBE7] rounded-xl px-3 py-2">
+              {scanResult.visualReason}
+            </p>
+          )}
 
           <div className="flex items-center gap-1.5 flex-wrap mb-2.5">
             <span className={`px-2.5 py-1 rounded-full text-[12px] font-extrabold ${categoryBadgeStyle}`}>
@@ -923,6 +1300,47 @@ export const DisposalDetailScreen: React.FC<DisposalDetailScreenProps> = ({
                 </button>
               );
             })}
+          </div>
+        </div>
+
+        {/* External AI & Search Integrations */}
+        <div className="rounded-2xl bg-white border border-[#E5EBE7] p-4">
+          <div className="flex items-center justify-between gap-2 mb-2.5">
+            <h3 className="text-[14.5px] font-extrabold text-[#141A17]">
+              외부 AI · 이미지로 더 자세히 찾기
+            </h3>
+            <span className="text-[11px] font-bold text-[#0A6E4E] truncate max-w-[140px]">
+              &ldquo;{identifiedObject}&rdquo;
+            </span>
+          </div>
+          <div className="space-y-2">
+            <a
+              href={naverSearchUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full min-h-[44px] py-2 px-3.5 rounded-xl border border-[#CBEBD8] bg-[#F1FBF5] hover:bg-[#E4F7EC] text-[#047857] font-bold text-[12.5px] flex items-center justify-between gap-2 transition-colors"
+            >
+              <span className="truncate">🔍 네이버에서 &lsquo;{identifiedObject}&rsquo; 버리는 법 검색</span>
+              <ExternalLink className="w-4 h-4 shrink-0 opacity-80" />
+            </a>
+            <a
+              href={googleSearchUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full min-h-[44px] py-2 px-3.5 rounded-xl border border-[#DBEAFE] bg-[#EFF6FF] hover:bg-[#E0EEFF] text-[#1D4ED8] font-bold text-[12.5px] flex items-center justify-between gap-2 transition-colors"
+            >
+              <span className="truncate">🌐 구글 이미지/렌즈로 &lsquo;{identifiedObject}&rsquo; 자세히 보기</span>
+              <ExternalLink className="w-4 h-4 shrink-0 opacity-80" />
+            </a>
+            <a
+              href={chatGptSearchUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full min-h-[44px] py-2 px-3.5 rounded-xl border border-[#DCE3DF] bg-[#F7F9F8] hover:bg-[#ECF1EE] text-[#141A17] font-bold text-[12.5px] flex items-center justify-between gap-2 transition-colors"
+            >
+              <span className="truncate">🤖 ChatGPT에게 &lsquo;{identifiedObject}&rsquo; 분리배출 물어보기</span>
+              <ExternalLink className="w-4 h-4 shrink-0 opacity-80" />
+            </a>
           </div>
         </div>
 

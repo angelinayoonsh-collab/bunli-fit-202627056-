@@ -3,7 +3,7 @@ import L from 'leaflet';
 import {
   ArrowLeft,
   Bell,
-  Share2,
+  LogOut,
   Check,
   Plus,
   X,
@@ -16,8 +16,6 @@ import {
   MapPin,
   Lock,
   Leaf,
-  Trash2,
-  ChevronLeft,
   ChevronRight,
 } from 'lucide-react';
 import {
@@ -41,66 +39,101 @@ interface ChatListScreenProps {
   onOpenNotifications: () => void;
 }
 
-const SWIPE_DELETE_WIDTH = 84;
+const SWIPE_DELETE_WIDTH = 96;
+const SWIPE_SNAP_THRESHOLD = 40;
 
 interface SwipeableChatRowProps {
   thread: ChatThread;
   isOpen: boolean;
+  hasOtherOpen: boolean;
   onToggleOpen: (id: string | null) => void;
   onSelect: (id: string) => void;
-  onDelete: (id: string) => void;
+  onRequestLeave: (thread: ChatThread) => void;
 }
 
 const SwipeableChatRow: React.FC<SwipeableChatRowProps> = ({
   thread,
   isOpen,
+  hasOtherOpen,
   onToggleOpen,
   onSelect,
-  onDelete,
+  onRequestLeave,
 }) => {
-  const [dragOffset, setDragOffset] = useState<number | null>(null);
+  const [dragOffsetX, setDragOffsetX] = useState<number | null>(null);
   const startXRef = useRef<number | null>(null);
   const startYRef = useRef<number | null>(null);
   const baseOffsetRef = useRef(0);
   const axisLockRef = useRef<'x' | 'y' | null>(null);
+  const isDraggingRef = useRef(false);
   const didSwipeRef = useRef(false);
+  const closedOthersRef = useRef(false);
   const suppressClickRef = useRef(false);
   const dragOffsetRef = useRef<number | null>(null);
-  const cleanupWindowRef = useRef<(() => void) | null>(null);
+  const suppressTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
-      cleanupWindowRef.current?.();
+      if (suppressTimerRef.current !== null) {
+        window.clearTimeout(suppressTimerRef.current);
+      }
     };
   }, []);
 
-  const currentOffset = dragOffset !== null ? dragOffset : isOpen ? SWIPE_DELETE_WIDTH : 0;
+  const offsetX = dragOffsetX !== null ? dragOffsetX : isOpen ? -SWIPE_DELETE_WIDTH : 0;
 
-  const commitOffset = (finalOffset: number | null) => {
+  const scheduleClickSuppression = () => {
+    suppressClickRef.current = true;
+    if (suppressTimerRef.current !== null) {
+      window.clearTimeout(suppressTimerRef.current);
+    }
+    suppressTimerRef.current = window.setTimeout(() => {
+      suppressClickRef.current = false;
+      suppressTimerRef.current = null;
+    }, 150);
+  };
+
+  const commitDrag = () => {
+    if (!isDraggingRef.current) return;
+    isDraggingRef.current = false;
+
+    const finalOffset = dragOffsetRef.current;
+    const baseOffset = baseOffsetRef.current;
+    const swiped = didSwipeRef.current;
+
+    if (swiped) {
+      scheduleClickSuppression();
+    }
+
     if (finalOffset !== null) {
-      if (finalOffset >= 36) {
-        onToggleOpen(thread.id);
+      if (baseOffset === 0) {
+        onToggleOpen(finalOffset <= -SWIPE_SNAP_THRESHOLD ? thread.id : null);
       } else {
-        onToggleOpen(null);
+        onToggleOpen(finalOffset > -(SWIPE_DELETE_WIDTH - 28) ? null : thread.id);
       }
     }
+
     dragOffsetRef.current = null;
-    setDragOffset(null);
+    setDragOffsetX(null);
     startXRef.current = null;
     startYRef.current = null;
     axisLockRef.current = null;
+    didSwipeRef.current = false;
+    closedOthersRef.current = false;
   };
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     startXRef.current = e.touches[0].clientX;
     startYRef.current = e.touches[0].clientY;
-    baseOffsetRef.current = isOpen ? SWIPE_DELETE_WIDTH : 0;
+    baseOffsetRef.current = isOpen ? -SWIPE_DELETE_WIDTH : 0;
     axisLockRef.current = null;
+    isDraggingRef.current = true;
     didSwipeRef.current = false;
+    closedOthersRef.current = false;
+    dragOffsetRef.current = null;
   };
 
   const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (startXRef.current === null || startYRef.current === null) return;
+    if (!isDraggingRef.current || startXRef.current === null || startYRef.current === null) return;
     const dx = e.touches[0].clientX - startXRef.current;
     const dy = e.touches[0].clientY - startYRef.current;
 
@@ -110,52 +143,50 @@ const SwipeableChatRow: React.FC<SwipeableChatRowProps> = ({
     if (axisLockRef.current !== 'x') return;
 
     didSwipeRef.current = true;
-    const next = Math.max(0, Math.min(SWIPE_DELETE_WIDTH, baseOffsetRef.current - dx));
+    if (hasOtherOpen && !closedOthersRef.current) {
+      closedOthersRef.current = true;
+      onToggleOpen(null);
+    }
+    const next = Math.max(-SWIPE_DELETE_WIDTH, Math.min(0, baseOffsetRef.current + dx));
     dragOffsetRef.current = next;
-    setDragOffset(next);
+    setDragOffsetX(next);
   };
 
   const handleTouchEnd = () => {
-    commitOffset(dragOffsetRef.current);
+    commitDrag();
   };
 
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
-    cleanupWindowRef.current?.();
     startXRef.current = e.clientX;
-    baseOffsetRef.current = isOpen ? SWIPE_DELETE_WIDTH : 0;
+    baseOffsetRef.current = isOpen ? -SWIPE_DELETE_WIDTH : 0;
+    isDraggingRef.current = true;
     didSwipeRef.current = false;
+    closedOthersRef.current = false;
+    dragOffsetRef.current = null;
+  };
 
-    const handleMouseMove = (ev: MouseEvent) => {
-      if (startXRef.current === null) return;
-      const dx = ev.clientX - startXRef.current;
-      if (Math.abs(dx) > 6) {
-        didSwipeRef.current = true;
-        const next = Math.max(0, Math.min(SWIPE_DELETE_WIDTH, baseOffsetRef.current - dx));
-        dragOffsetRef.current = next;
-        setDragOffset(next);
-      }
-    };
+  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!isDraggingRef.current || startXRef.current === null) return;
+    const dx = e.clientX - startXRef.current;
+    if (!didSwipeRef.current && Math.abs(dx) <= 6) return;
 
-    const handleMouseUp = () => {
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
-      cleanupWindowRef.current = null;
-      if (didSwipeRef.current) {
-        suppressClickRef.current = true;
-        window.setTimeout(() => {
-          suppressClickRef.current = false;
-        }, 120);
-      }
-      commitOffset(dragOffsetRef.current);
-    };
+    didSwipeRef.current = true;
+    if (hasOtherOpen && !closedOthersRef.current) {
+      closedOthersRef.current = true;
+      onToggleOpen(null);
+    }
+    const next = Math.max(-SWIPE_DELETE_WIDTH, Math.min(0, baseOffsetRef.current + dx));
+    dragOffsetRef.current = next;
+    setDragOffsetX(next);
+  };
 
-    window.addEventListener('mousemove', handleMouseMove);
-    window.addEventListener('mouseup', handleMouseUp);
-    cleanupWindowRef.current = () => {
-      window.removeEventListener('mousemove', handleMouseMove);
-      window.removeEventListener('mouseup', handleMouseUp);
-    };
+  const handleMouseUp = () => {
+    commitDrag();
+  };
+
+  const handleMouseLeave = () => {
+    commitDrag();
   };
 
   const lastMsg = thread.messages[thread.messages.length - 1];
@@ -171,21 +202,21 @@ const SwipeableChatRow: React.FC<SwipeableChatRowProps> = ({
 
   return (
     <div className="relative overflow-hidden bg-white select-none">
-      {/* Revealed Red Delete Action Panel */}
+      {/* Hidden Red Leave Action Layer (revealed on left swipe) */}
       <button
         type="button"
         onClick={(e) => {
           e.stopPropagation();
-          onDelete(thread.id);
+          onRequestLeave(thread);
         }}
-        aria-label={`${thread.partnerName} 채팅방 삭제`}
-        className="absolute inset-y-0 right-0 w-[84px] bg-red-600 hover:bg-red-700 text-white flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors"
+        aria-label={`${thread.partnerName} 방 나가기`}
+        className="absolute inset-y-0 right-0 w-24 bg-[#EF4444] hover:bg-[#DC2626] text-white flex flex-col items-center justify-center gap-1 cursor-pointer transition-colors"
       >
-        <Trash2 className="w-4 h-4" />
-        <span className="text-[12px] font-bold">삭제</span>
+        <LogOut className="w-4 h-4" />
+        <span className="text-[12px] font-bold">방 나가기</span>
       </button>
 
-      {/* Foreground Sliding Row */}
+      {/* Foreground Sliding Card Layer */}
       <div
         role="button"
         tabIndex={0}
@@ -193,23 +224,33 @@ const SwipeableChatRow: React.FC<SwipeableChatRowProps> = ({
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
         onMouseDown={handleMouseDown}
+        onMouseMove={handleMouseMove}
+        onMouseUp={handleMouseUp}
+        onMouseLeave={handleMouseLeave}
         onClick={() => {
           if (suppressClickRef.current) return;
           if (isOpen) {
             onToggleOpen(null);
             return;
           }
+          if (hasOtherOpen) {
+            onToggleOpen(null);
+          }
           onSelect(thread.id);
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
+            if (isOpen) {
+              onToggleOpen(null);
+              return;
+            }
             onSelect(thread.id);
           }
         }}
-        style={{ transform: `translateX(-${currentOffset}px)` }}
-        className={`relative z-10 w-full bg-white pl-4 pr-2 py-3.5 flex items-center gap-3 text-left hover:bg-[#F7FAF8] cursor-pointer ${
-          dragOffset === null ? 'transition-transform duration-200 ease-out' : ''
+        style={{ transform: `translateX(${offsetX}px)` }}
+        className={`relative z-10 w-full bg-white px-4 py-3.5 flex items-center gap-3 text-left hover:bg-[#F7FAF8] cursor-pointer ${
+          dragOffsetX === null ? 'transition-transform duration-200 ease-out' : ''
         }`}
       >
         <UserAvatarImg
@@ -251,20 +292,6 @@ const SwipeableChatRow: React.FC<SwipeableChatRowProps> = ({
             variant="mini"
           />
         </div>
-
-        {/* Right-edge delete reveal handle for easy 1-click access on PC & mobile */}
-        <button
-          type="button"
-          onMouseDown={(e) => e.stopPropagation()}
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleOpen(isOpen ? null : thread.id);
-          }}
-          aria-label="삭제 메뉴 열기"
-          className="w-6 h-10 flex items-center justify-center text-[#B0BAB4] hover:text-[#DC2626] shrink-0 cursor-pointer"
-        >
-          <ChevronLeft className={`w-4 h-4 transition-transform ${isOpen ? 'rotate-180 text-[#DC2626]' : ''}`} />
-        </button>
       </div>
     </div>
   );
@@ -278,6 +305,7 @@ export const ChatListScreen: React.FC<ChatListScreenProps> = ({
 }) => {
   const [filter, setFilter] = useState<'all' | 'active' | 'completed'>('all');
   const [openSwipeId, setOpenSwipeId] = useState<string | null>(null);
+  const [pendingLeaveThread, setPendingLeaveThread] = useState<ChatThread | null>(null);
 
   const activeCount = threads.filter((t) => t.status === 'active').length;
   const completedCount = threads.filter((t) => t.status === 'completed').length;
@@ -289,7 +317,7 @@ export const ChatListScreen: React.FC<ChatListScreenProps> = ({
   });
 
   return (
-    <div className="flex-1 flex flex-col bg-[#F7F9F8] overflow-hidden">
+    <div className="flex-1 flex flex-col bg-[#F7F9F8] overflow-hidden relative">
       <header className="h-[54px] px-4 bg-white border-b border-[#EEF2EF] flex items-center justify-between shrink-0">
         <button
           type="button"
@@ -352,7 +380,16 @@ export const ChatListScreen: React.FC<ChatListScreenProps> = ({
 
         {/* Threads Card Container */}
         <div className="rounded-2xl bg-white border border-[#E5EBE7] divide-y divide-[#EEF2EF] overflow-hidden">
-          {filtered.length === 0 ? (
+          {threads.length === 0 ? (
+            <div className="py-14 px-6 flex flex-col items-center justify-center text-center">
+              <div className="w-12 h-12 rounded-2xl bg-[#EAF7F1] text-[#0A6E4E] flex items-center justify-center mb-3">
+                <MessageSquare className="w-6 h-6" />
+              </div>
+              <p className="text-[13.5px] font-semibold text-[#4B5563] leading-relaxed break-keep">
+                아직 진행 중인 나눔·거래 대화가 없어요. 동네 마켓에서 필요한 물건을 찾거나 내 물건을 나눠보세요!
+              </p>
+            </div>
+          ) : filtered.length === 0 ? (
             <div className="py-12 text-center text-[13px] text-[#6B756F]">
               해당하는 나눔 채팅방이 없어요.
             </div>
@@ -362,17 +399,69 @@ export const ChatListScreen: React.FC<ChatListScreenProps> = ({
                 key={thread.id}
                 thread={thread}
                 isOpen={openSwipeId === thread.id}
+                hasOtherOpen={Boolean(openSwipeId && openSwipeId !== thread.id)}
                 onToggleOpen={setOpenSwipeId}
                 onSelect={onSelectThread}
-                onDelete={(id) => {
-                  setOpenSwipeId(null);
-                  onDeleteThread(id);
-                }}
+                onRequestLeave={(target) => setPendingLeaveThread(target)}
               />
             ))
           )}
         </div>
       </div>
+
+      {/* Leave Chat Room Confirmation Modal */}
+      {pendingLeaveThread && (
+        <div className="absolute inset-0 bg-black/50 flex items-center justify-center z-50 px-5">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="leave-chat-modal-title"
+            className="w-full max-w-[320px] rounded-3xl bg-white p-5 shadow-2xl space-y-4 text-center"
+          >
+            <div className="w-12 h-12 rounded-full bg-[#FEF2F2] text-[#EF4444] flex items-center justify-center mx-auto">
+              <LogOut className="w-5 h-5" />
+            </div>
+            <div className="space-y-1.5">
+              <h4
+                id="leave-chat-modal-title"
+                className="text-[16.5px] font-extrabold text-[#141A17]"
+              >
+                채팅방 나가기
+              </h4>
+              <p className="text-[14px] font-bold text-[#1F2937] leading-snug">
+                정말 방을 나가실건가요?
+              </p>
+              <p className="text-[12.5px] text-[#6B756F] leading-relaxed break-keep">
+                나가기를 하면 대화 내용이 모두 삭제되고 목록에서 사라집니다.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setPendingLeaveThread(null);
+                  setOpenSwipeId(null);
+                }}
+                className="h-11 rounded-xl border border-[#DCE3DF] bg-white hover:bg-[#F7F9F8] text-[#4D5751] text-[14px] font-bold cursor-pointer"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const targetId = pendingLeaveThread.id;
+                  setPendingLeaveThread(null);
+                  setOpenSwipeId(null);
+                  onDeleteThread(targetId);
+                }}
+                className="h-11 rounded-xl bg-[#EF4444] hover:bg-[#DC2626] text-white text-[14px] font-bold cursor-pointer"
+              >
+                나가기
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
@@ -497,6 +586,7 @@ interface ChatRoomScreenProps {
   thread: ChatThread;
   listing?: Listing;
   isListingCompleted?: boolean;
+  isPartnerTyping?: boolean;
   profile: UserProfile;
   openDoorPromiseInitially?: boolean;
   onClearInitialDoorPromise: () => void;
@@ -506,12 +596,14 @@ interface ChatRoomScreenProps {
   onSendMessage: (threadId: string, message: ChatMessage) => void;
   onPartnerReply: (threadId: string, ctx: PartnerReplyContext) => void;
   onCompleteShare: (threadId: string) => void;
+  onLeaveThread?: (threadId: string) => void;
 }
 
 export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
   thread,
   listing,
   isListingCompleted = false,
+  isPartnerTyping = false,
   profile,
   openDoorPromiseInitially = false,
   onClearInitialDoorPromise,
@@ -521,6 +613,7 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
   onSendMessage,
   onPartnerReply,
   onCompleteShare,
+  onLeaveThread,
 }) => {
   const isThreadCompleted = thread.status === 'completed' || isListingCompleted;
   const resolvedCategory = listing?.category ?? thread.listingCategory;
@@ -532,16 +625,33 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
       ? resolvedSellerName !== profile.nickname
       : isListingOwner;
   const isReceiver = !isGiver;
+  const baseListingPrice = Math.max(0, listing?.price_krw ?? thread.listingPriceKrw ?? 0);
   const isPaidSale =
-    resolvedCategory === '알뜰판매' ||
-    (!listing && !thread.listingCategory && thread.listingPriceKrw > 0);
+    baseListingPrice > 0 ||
+    resolvedCategory === '알뜰판매';
+  const canUseEcoPay =
+    isPaidSale &&
+    !isListingOwner &&
+    !isGiver &&
+    !isThreadCompleted;
+  const minPrice = Math.max(
+    0,
+    listing?.min_price_krw ?? thread.listingMinPriceKrw ?? baseListingPrice,
+  );
+  const maxPrice = Math.max(
+    minPrice,
+    listing?.max_price_krw ?? thread.listingMaxPriceKrw ?? baseListingPrice,
+  );
+  const isSingleFixedPrice = minPrice === maxPrice;
+  const virtualEcoPayBalance = profile.ecoPayBalance ?? 50000;
+
   const [inputText, setInputText] = useState('');
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [showDoorModal, setShowDoorModal] = useState(openDoorPromiseInitially);
   const [showPinPicker, setShowPinPicker] = useState(false);
   const [showEcoPayModal, setShowEcoPayModal] = useState(false);
   const [ecoPayAmount, setEcoPayAmount] = useState(
-    thread.listingPriceKrw > 0 ? String(thread.listingPriceKrw) : '1000',
+    String(minPrice > 0 ? minPrice : baseListingPrice),
   );
 
   // Door promise form
@@ -574,7 +684,7 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [thread.messages.length, drawerOpen]);
+  }, [thread.messages.length, drawerOpen, isPartnerTyping]);
 
   const nowTimeText = () => {
     const d = new Date();
@@ -585,7 +695,7 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
     return `${ampm} ${hh}:${m}`;
   };
 
-  const dispatchText = (text: string) => {
+  const dispatchText = (text: string, isQuickChip = false) => {
     if (isThreadCompleted) return;
     const trimmed = text.trim();
     if (!trimmed) return;
@@ -596,8 +706,10 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
       timeText: nowTimeText(),
     };
     onSendMessage(thread.id, msg);
-    setInputText('');
-    onPartnerReply(thread.id, { text: trimmed });
+    if (!isQuickChip) {
+      setInputText('');
+    }
+    onPartnerReply(thread.id, { text: trimmed, isQuickChip });
   };
 
   const handleImageFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -642,9 +754,27 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
     onPartnerReply(thread.id, { doorPromise: promise });
   };
 
+  const trimmedEcoPayInput = ecoPayAmount.trim();
+  const parsedEcoPayAmount = /^\d+$/.test(trimmedEcoPayInput)
+    ? Number(trimmedEcoPayInput)
+    : Number.NaN;
+  const isOutOfPriceRange =
+    !Number.isFinite(parsedEcoPayAmount) ||
+    parsedEcoPayAmount < minPrice ||
+    parsedEcoPayAmount > maxPrice;
+  const isInsufficientBalance =
+    Number.isFinite(parsedEcoPayAmount) && parsedEcoPayAmount > virtualEcoPayBalance;
+  const isEcoPaySubmitDisabled = !canUseEcoPay || isOutOfPriceRange || isInsufficientBalance;
+
+  const handleOpenEcoPayModal = () => {
+    if (!canUseEcoPay) return;
+    setEcoPayAmount(String(minPrice > 0 ? minPrice : baseListingPrice));
+    setShowEcoPayModal(true);
+  };
+
   const handleSendEcoPay = () => {
-    if (isThreadCompleted) return;
-    const amt = Math.max(0, parseInt(ecoPayAmount || '0', 10) || 0);
+    if (isEcoPaySubmitDisabled) return;
+    const amt = isSingleFixedPrice ? minPrice : parsedEcoPayAmount;
     onSendMessage(thread.id, {
       id: `m-pay-${Date.now()}`,
       sender: 'me',
@@ -669,14 +799,18 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
           <ArrowLeft className="w-5 h-5" />
         </button>
         <span className="text-[16px] font-bold text-[#141A17]">나눔 채팅방</span>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            aria-label="공유"
-            className="w-9 h-9 flex items-center justify-center text-[#141A17] cursor-pointer"
-          >
-            <Share2 className="w-[18px] h-[18px]" />
-          </button>
+        <div className="flex items-center gap-1.5">
+          {onLeaveThread && (
+            <button
+              type="button"
+              onClick={() => onLeaveThread(thread.id)}
+              aria-label="채팅방 나가기"
+              className="px-2.5 py-1.5 rounded-xl bg-[#FEF2F2] hover:bg-[#FEE2E2] border border-[#FECACA] text-[#DC2626] text-[11px] font-bold flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors"
+            >
+              <LogOut className="w-3.5 h-3.5 shrink-0" />
+              <span>채팅방 나가기</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => onNavigate('mypage')}
@@ -849,15 +983,25 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
                       </div>
                     </div>
                   ) : msg.ecoPayAmount !== undefined ? (
-                    <div className="max-w-[235px] rounded-2xl bg-[#0A6E4E] text-white p-3.5 shadow-sm">
-                      <div className="text-[11.5px] text-white/80 font-semibold mb-1">
-                        💸 에코페이 송금 완료
+                    <div className="max-w-[250px] rounded-2xl bg-[#0A6E4E] text-white p-3.5 shadow-sm space-y-2">
+                      <div className="text-[12px] text-white/90 font-extrabold flex items-center gap-1">
+                        <span>💸 에코페이 송금 완료</span>
                       </div>
-                      <div className="text-[18px] font-extrabold tabular-nums">
+                      <div className="text-[19px] font-extrabold tabular-nums tracking-tight">
                         {msg.ecoPayAmount.toLocaleString()}원
                       </div>
-                      <div className="text-[11px] text-white/80 mt-1">
-                        나눔 완료 시 +150 에코 포인트가 적립돼요.
+                      <div className="rounded-xl bg-white/12 px-2.5 py-2 space-y-1 text-[11px] text-white/95">
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-white/75">거래 방식</span>
+                          <span className="font-bold">비대면 에코페이 안전결제</span>
+                        </div>
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="text-white/75">상태</span>
+                          <span className="font-extrabold text-[#A7F3D0]">입금 완료</span>
+                        </div>
+                      </div>
+                      <div className="text-[10.5px] text-white/80">
+                        거래 완료 시 +150 에코 포인트가 적립돼요.
                       </div>
                     </div>
                   ) : msg.imageUrl ? (
@@ -898,15 +1042,34 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
                 </div>
               );
             })}
+            {isPartnerTyping && (
+              <div className="flex items-end gap-2 justify-start">
+                <UserAvatarImg
+                  nickname={thread.partnerName}
+                  src={getUserAvatar(thread.partnerName)}
+                  alt={thread.partnerName}
+                  className="w-8 h-8 rounded-full object-cover border border-[#E5EBE7] shrink-0"
+                />
+                <div className="px-3.5 py-2.5 bg-[#E9EDEB] text-[#4C5751] rounded-2xl rounded-bl-sm inline-flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1" aria-hidden="true">
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#0A6E4E]/75 animate-bounce" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#0A6E4E]/75 animate-bounce delay-75" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#0A6E4E]/75 animate-bounce delay-150" />
+                  </span>
+                  <span className="text-[12px] font-semibold">입력 중...</span>
+                </div>
+              </div>
+            )}
+
             <div ref={scrollEndRef} />
           </>
         )}
       </div>
 
-      {/* Quick Intent Chips (role-branched: isGiver vs isReceiver) */}
+      {/* Quick Intent Chips (strictly branched by giver vs paid buyer vs free receiver) */}
       {!drawerOpen && !isThreadCompleted && (
         <div
-          data-role={isGiver ? 'giver' : 'receiver'}
+          data-role={isGiver ? 'giver' : isPaidSale ? 'paid-buyer' : 'free-receiver'}
           className="bg-white border-t border-[#EEF2EF] px-3 py-2 flex items-center gap-2 overflow-x-auto no-scrollbar shrink-0"
         >
           {(isGiver && !isReceiver
@@ -915,16 +1078,24 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
                 '🚪 우리 집 문고리에 걸어둘게요',
                 '⏰ 오늘 저녁 비대면 전달 가능해요',
               ]
-            : [
-                '👋 무료나눔 받고 싶어요',
-                '💰 알뜰구매 문의드려요',
-                '🚪 문고리 비대면 거래 원해요',
-              ]
+            : isPaidSale
+              ? [
+                  baseListingPrice > 0
+                    ? `💰 ${baseListingPrice.toLocaleString()}원에 알뜰구매 원해요!`
+                    : '💰 알뜰구매 원해요!',
+                  '📦 물건 상태가 어떤지 궁금해요',
+                  '🚪 문고리 비대면 거래 + 에코페이 송금 가능할까요?',
+                ]
+              : [
+                  '👋 무료나눔 받고 싶어요',
+                  '📦 물건 상태가 어떤지 궁금해요',
+                  '🚪 문고리 비대면 거래 원해요',
+                ]
           ).map((chip) => (
             <button
               key={chip}
               type="button"
-              onClick={() => dispatchText(chip)}
+              onClick={() => dispatchText(chip, true)}
               className="px-3 py-1.5 rounded-full border border-[#DCE3DF] bg-white hover:border-[#0A6E4E] hover:bg-[#F3FAF6] text-[12px] font-bold text-[#141A17] whitespace-nowrap shrink-0 cursor-pointer transition-colors"
             >
               {chip}
@@ -996,9 +1167,13 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
         </button>
       </div>
 
-      {/* Screen 10-1: + 4-Plugin Drawer */}
+      {/* Screen 10-1: + Plugin Drawer (EcoPay shown ONLY to 알뜰판매 buyers) */}
       {drawerOpen && (
-        <div className="bg-white border-t border-[#EEF2EF] px-5 py-6 grid grid-cols-4 gap-3 shrink-0">
+        <div
+          className={`bg-white border-t border-[#EEF2EF] px-5 py-6 grid ${
+            canUseEcoPay ? 'grid-cols-4' : 'grid-cols-3'
+          } gap-3 shrink-0`}
+        >
           <input
             ref={cameraInputRef}
             type="file"
@@ -1050,16 +1225,18 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setShowEcoPayModal(true)}
-            className="flex flex-col items-center gap-2 cursor-pointer"
-          >
-            <div className="w-14 h-14 rounded-full bg-[#FEF5E7] border border-[#F5DCB6] text-[#9A5B13] flex items-center justify-center">
-              <Wallet className="w-6 h-6" />
-            </div>
-            <span className="text-[12px] font-bold text-[#141A17] whitespace-nowrap">에코페이 송금</span>
-          </button>
+          {canUseEcoPay && (
+            <button
+              type="button"
+              onClick={handleOpenEcoPayModal}
+              className="flex flex-col items-center gap-2 cursor-pointer"
+            >
+              <div className="w-14 h-14 rounded-full bg-[#FEF5E7] border border-[#F5DCB6] text-[#9A5B13] flex items-center justify-center">
+                <Wallet className="w-6 h-6" />
+              </div>
+              <span className="text-[12px] font-bold text-[#141A17] whitespace-nowrap">에코페이 송금</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -1206,12 +1383,13 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
         />
       )}
 
-      {/* EcoPay Transfer Modal */}
-      {showEcoPayModal && (
-        <div className="absolute inset-0 z-50 bg-black/50 flex items-end justify-center">
-          <div className="w-full bg-white rounded-t-3xl p-5 shadow-2xl">
-            <div className="flex items-center justify-between mb-3">
-              <h3 className="text-[16px] font-extrabold text-[#141A17]">💸 에코페이 송금</h3>
+      {/* Simulated EcoPay Transfer Modal (strictly restricted to 알뜰판매 buyers & price range) */}
+      {showEcoPayModal && canUseEcoPay && (
+        <div className="absolute inset-0 z-50 bg-black/50 backdrop-blur-[1px] flex items-end justify-center">
+          <div className="w-full bg-white rounded-t-3xl p-5 shadow-2xl space-y-3.5">
+            <div className="w-10 h-1 bg-[#DCE3DF] rounded-full mx-auto" />
+            <div className="flex items-center justify-between">
+              <h3 className="text-[16px] font-extrabold text-[#141A17]">💸 에코페이 안심 송금</h3>
               <button
                 type="button"
                 onClick={() => setShowEcoPayModal(false)}
@@ -1220,23 +1398,82 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <p className="text-[12.5px] text-[#5C6660] mb-3">
-              {thread.partnerName}님께 알뜰구매 금액 또는 감사 마음을 송금합니다.
-            </p>
-            <input
-              type="number"
-              min={0}
-              step={500}
-              value={ecoPayAmount}
-              onChange={(e) => setEcoPayAmount(e.target.value)}
-              className="w-full h-11 px-3.5 rounded-xl bg-[#F5F7F6] border border-[#DCE3DF] text-[15px] font-bold tabular-nums mb-4"
-            />
+
+            <div className="rounded-xl bg-[#F5F8F6] border border-[#E2EAE5] px-3.5 py-2.5 flex items-center justify-between text-[12px]">
+              <span className="text-[#5C6660] font-semibold">내 가상 에코페이 지갑 잔액</span>
+              <span className="font-extrabold text-[#0A6E4E] tabular-nums">
+                {virtualEcoPayBalance.toLocaleString()}원
+              </span>
+            </div>
+
+            <div className="text-[12.5px] text-[#5C6660] leading-relaxed">
+              <span className="font-bold text-[#141A17]">{thread.partnerName}</span>님께{' '}
+              <span className="font-bold text-[#0A6E4E]">&lsquo;{thread.listingTitle}&rsquo;</span> 구매 금액을 가상 안전결제로 송금해요.
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-[12px] font-bold text-[#141A17]">
+                  {isSingleFixedPrice ? '판매 정가 (고정 금액)' : '송금 금액 입력'}
+                </label>
+                <span className="px-2 py-0.5 rounded-full bg-[#EAF7F1] text-[#0A6E4E] text-[11px] font-bold tabular-nums">
+                  {isSingleFixedPrice
+                    ? `정가 ${minPrice.toLocaleString()}원 고정`
+                    : `${minPrice.toLocaleString()}원 ~ ${maxPrice.toLocaleString()}원`}
+                </span>
+              </div>
+              <input
+                type="number"
+                min={minPrice}
+                max={maxPrice}
+                step={500}
+                readOnly={isSingleFixedPrice}
+                value={isSingleFixedPrice ? String(minPrice) : ecoPayAmount}
+                onChange={(e) => {
+                  if (isSingleFixedPrice) return;
+                  setEcoPayAmount(e.target.value);
+                }}
+                className={`w-full h-11 px-3.5 rounded-xl border text-[15px] font-bold tabular-nums focus:outline-none ${
+                  isSingleFixedPrice
+                    ? 'bg-[#EEF2EF] border-[#DCE3DF] text-[#141A17] cursor-not-allowed'
+                    : isOutOfPriceRange
+                      ? 'bg-[#FEF2F2] border-[#F87171] text-[#B91C1C]'
+                      : 'bg-[#F5F7F6] border-[#DCE3DF] focus:border-[#0A6E4E] focus:bg-white'
+                }`}
+              />
+
+              {isSingleFixedPrice && (
+                <p className="text-[11.5px] text-[#5C6660] mt-1.5 font-medium">
+                  단일 정가 상품이므로 지정된 판매 가격({minPrice.toLocaleString()}원)으로만 송금할 수 있어요.
+                </p>
+              )}
+
+              {isOutOfPriceRange && (
+                <p className="text-[12px] text-[#DC2626] font-bold mt-1.5 leading-snug">
+                  제시된 거래 금액 범위({minPrice.toLocaleString()}원 ~ {maxPrice.toLocaleString()}원) 내에서만 송금할 수 있어요.
+                </p>
+              )}
+
+              {!isOutOfPriceRange && isInsufficientBalance && (
+                <p className="text-[12px] text-[#DC2626] font-bold mt-1.5 leading-snug">
+                  가상 에코페이 지갑 잔액({virtualEcoPayBalance.toLocaleString()}원)이 부족해요.
+                </p>
+              )}
+            </div>
+
             <button
               type="button"
+              disabled={isEcoPaySubmitDisabled}
               onClick={handleSendEcoPay}
-              className="w-full h-11 rounded-xl bg-[#0A6E4E] text-white font-bold text-[14px] cursor-pointer"
+              className={`w-full h-11 rounded-xl font-bold text-[14px] transition-colors ${
+                isEcoPaySubmitDisabled
+                  ? 'bg-[#CBD5D0] text-white cursor-not-allowed'
+                  : 'bg-[#0A6E4E] hover:bg-[#085C41] text-white cursor-pointer'
+              }`}
             >
-              {Number(ecoPayAmount || 0).toLocaleString()}원 송금하기
+              {Number.isFinite(parsedEcoPayAmount)
+                ? `${parsedEcoPayAmount.toLocaleString()}원 에코페이 송금하기`
+                : '금액을 확인해 주세요'}
             </button>
           </div>
         </div>

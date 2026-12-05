@@ -849,7 +849,7 @@ export const MyPageScreen: React.FC<MyPageScreenProps> = ({
 
       {/* Custom Delete Scan Confirmation Modal */}
       {pendingDeleteScan && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 px-5">
+        <div className="absolute inset-0 bg-black/50 flex items-center justify-center z-50 px-5">
           <div
             role="dialog"
             aria-modal="true"

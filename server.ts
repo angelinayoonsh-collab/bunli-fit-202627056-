@@ -15,7 +15,7 @@ const PORT = Number(process.env.PORT) || 3000;
 app.use(express.json({ limit: '12mb' }));
 
 function getAiClient() {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY || process.env.API_KEY;
   if (!apiKey) {
     return null;
   }
@@ -30,17 +30,18 @@ function getAiClient() {
 }
 
 const VALID_MATERIAL_CATEGORIES = new Set([
-  '소형폐가전',
   '종이류',
   '플라스틱류',
   '비닐류',
   '금속·캔·유리병류',
+  '소형폐가전',
   '의류·원단',
+  '대형폐기물',
   '가구·대형폐기물',
   '일반쓰레기(종량제봉투)',
 ]);
 
-// Gemini Vision API endpoint for 3-step waste & reusable item analysis
+// Gemini Vision API endpoint for pixel-first object identification & Korean waste disposal guidance
 app.post('/api/vision/analyze', async (req, res) => {
   try {
     const { imageBase64, mimeType = 'image/jpeg', district = '인천 미추홀구 용현동' } = req.body ?? {};
@@ -60,90 +61,68 @@ app.post('/api/vision/analyze', async (req, res) => {
     const ai = getAiClient();
     if (!ai) {
       return res.status(503).json({
-        error: 'GEMINI_API_KEY가 설정되지 않았습니다. 환경 변수 설정 후 다시 시도해 주세요.',
+        error: 'GEMINI_API_KEY 또는 API_KEY 환경 변수가 설정되지 않았습니다.',
       });
     }
 
-    const systemInstruction = `당신은 대한민국 우리 동네(${district}) 기준 분리배출 및 자원순환 정밀 판독 AI '분리핏 비전'입니다.
-어떠한 선입견이나 기본값(예: 페트병으로 퉁치기) 없이, 오직 첨부된 실제 이미지의 형태·부품·광택·질감·라벨·전선/배터리 유무를 시각적으로 관찰하여 반드시 다음 [3단계 추론 순서]로 분석하세요.
+    const systemInstruction = `대한민국(${district}) 초고속 사물 인식·분리배출 가이드 AI다.
+[최우선 인물 감지 규칙]
+사진 속 중심 피사체가 실제 사람의 얼굴, 셀카, 인물 사진(초상화·가족사진·신분증 포함)이라면 절대 사물이나 분리배출 품목으로 억지 분류하지 말고 즉시 isHumanSubject: true 로 응답하라. 단, 사람 모양의 인형·피규어·마네킹·그림 캐릭터처럼 버릴 수 있는 물건은 isHumanSubject: false 로 판별하고 해당 사물의 재질(예: 봉제인형, 플라스틱 피규어)을 분석하라.
 
-[1단계: 사물 이름 정확 식별 (step1_identifiedObject)]
-- 사진 속 중심 피사체가 무엇인지 가장 먼저 구체적인 일상 한국어 명칭으로 식별하세요.
-- 예: "무선 컴퓨터 마우스", "유선 이어폰", "스마트폰 충전 어댑터", "종이 택배 상자", "알루미늄 음료 캔", "스테인리스 텀블러", "투명 생수 페트병", "과자 비닐봉지", "도자기 머그컵", "원목 스툴 의자".
-- 전자기기·컴퓨터 주변기기·소형가전을 절대 페트병이나 단순 플라스틱 용기로 오인하지 마세요.
+사진 중앙의 사물이 무엇인지 일반인이 부르는 정확한 한국어 명사형 단어로 최우선 식별하고, 모호한 단어('알 수 없음','사물','물건','기타')는 절대 쓰지 마라.
+모든 텍스트 필드는 1문장(25~45자 이내)으로 핵심만 아주 짧고 빠르게 작성하라.
 
-[2단계: 소재·재질 구성 분석 (step2_materialComposition)]
-- 1단계에서 식별한 사물이 실제로 어떤 재료로 만들어졌는지 구체적으로 기술하세요.
-- 예: 무선 마우스 -> "ABS 플라스틱 외장 + 내부 전자기판 및 배터리 복합재질", 택배 상자 -> "골판지(종이)", 생수병 -> "무색 단일 PET".
+[분류 기준]
+- 종이류: 상자, 책, 신문, 종이팩 (영수증·코팅지·오염 종이는 일반쓰레기)
+- 플라스틱류: 페트병, 플라스틱 컵·배달용기
+- 비닐류: 과자·라면봉지, 포장비닐, 에어캡
+- 금속·캔·유리병류: 캔, 스테인리스, 음료·주류 유리병
+- 소형폐가전: 마우스, 키보드, 충전기, 케이블, 이어폰, 소형 전자제품
+- 의류·원단: 옷, 수건, 천, 에코백
+- 대형폐기물: 큰 가구·생활용품
+- 일반쓰레기(종량제봉투): 감열지 영수증, 화장품, 도자기, 칫솔, 복합재질, 오염 용기`;
 
-[3단계: 한국 분리배출 분류 및 구체적 처리 방법 도출 (step3_disposalCategory, howToDisposeSteps)]
-반드시 아래 8개 카테고리 중 가장 정확한 단 1개를 선택하세요:
-1. "소형폐가전": 마우스, 키보드, 충전기, 이어폰, 선풍기, 헤어드라이어, 전기포트 등 전선·배터리·회로기판이 들어간 모든 전자제품. (플라스틱 재질 겉면을 가졌더라도 절대 일반 플라스틱 수거함 배출 금지! 소형폐가전 전용 수거함 또는 주민센터 배출)
-2. "종이류": 골판지 택배 상자, 종이상자, 책, 신문지, 노트, 종이쇼핑백, 우유·주스 종이팩. (단, 코팅지·영수증·기름 오염 종이는 일반쓰레기(종량제봉투))
-3. "플라스틱류": 투명 생수·음료 페트병(무색 단일 PET) 및 일반 플라스틱 생활용기·배달용기(PP·PE·PS). (투명 페트병과 일반 플라스틱을 명확히 구분해 안내)
-4. "비닐류": 과자봉지, 라면봉지, 포장 비닐, 에어캡(뽁뽁이), 라벨 비닐.
-5. "금속·캔·유리병류": 알루미늄·철 캔, 부탄가스 캔, 스테인리스 식기/텀블러, 음료·주류 유리병. (도자기·거울·깨진 유리는 일반쓰레기(종량제봉투))
-6. "의류·원단": 헌 옷, 에코백, 수건, 커튼, 가방·신발 등 의류수거함 또는 나눔 대상.
-7. "가구·대형폐기물": 의자, 책상, 서랍장, 대형 가전 등 지자체 대형폐기물 신고 또는 동네 나눔 권장 품목.
-8. "일반쓰레기(종량제봉투)": 복합재질(칫솔, 면도기, 알약 PTP), 도자기 머그컵·접시, 깨진 유리, 감열지 영수증, 세척 불가 오염 용기, 음식물.
-
-confidenceScore는 이미지의 선명도, 피사체 가시성, 식별 확신도에 따라 65~99 사이의 실제 정수/소수로 동적으로 산출하세요 (항상 같은 숫자 금지).`;
-
-    const prompt = `첨부된 이미지를 [1단계 사물 식별 -> 2단계 소재 분석 -> 3단계 분리배출 분류 및 처리 방법] 순서로 정밀 판독하고 JSON으로 응답하세요.
-- isObject: 분리배출 또는 나눔 대상 사물이 화면에 보이면 true. 완전히 빈 벽·암흑·아무 사물도 없는 상태면 false.
-- nonObjectReason: isObject가 false일 때만 재촬영 안내 문구, true면 "".
-- step1_identifiedObject: 1단계로 식별한 정확한 사물 이름 (예: "무선 컴퓨터 마우스").
-- step2_materialComposition: 2단계로 분석한 실제 소재 구성 (예: "ABS 플라스틱 외장 + 내부 전자기판 및 배터리 복합재질").
-- step3_disposalCategory: 반드시 ["소형폐가전", "종이류", "플라스틱류", "비닐류", "금속·캔·유리병류", "의류·원단", "가구·대형폐기물", "일반쓰레기(종량제봉투)"] 중 정확히 1개.
-- disposalLocation: "${district}" 기준 실제 배출 장소 한 줄 요약 (예: "소형폐가전 전용 수거함 또는 동 주민센터", "투명 페트병 전용 수거함", "일반 종량제 봉투").
-- isRecyclable: 재활용 분리수거함·전용함 배출 또는 나눔이 가능한 품목이면 true, 종량제 봉투 폐기 대상이면 false.
-- howToDisposeSteps: 버리기 전에 실제로 해야 할 구체적인 행동 3단계 배열 (예: 무선 마우스면 ["건전지(배터리) 분리 후 폐건전지함에 별도 배출", "플라스틱 외관이라도 내부 기판 때문에 일반 플라스틱 수거함 배출 불가", "아파트 단지 내 소형폐가전 수거함 또는 동 주민센터에 무료 배출"]).
-- ecoTip: 과태료 예방 및 분리배출 핵심 주의사항 1~2문장.
-- confidenceScore: 이미지 선명도·식별 확신도에 따른 동적 신뢰도 점수 (65 ~ 99).
-- sharableValue:
-  - isSharable: 정상 작동하거나 깨끗해 동네 나눔·판매가 가능하면 true, 일회용/폐기물이면 false.
-  - estimatedValueKrw: 나눔·판매 가능 시 예상 가치(원, 0 또는 1000~30000).
-  - ecoWeightKg: 자원순환 절감 무게(kg, 0.1 ~ 8.0).
-  - summary: 나눔 가치 또는 환경 절감 한 줄 요약.`;
-
-    const visionContents = {
-      parts: [
-        {
-          inlineData: {
-            mimeType: safeMimeType,
-            data: cleanBase64,
-          },
-        },
-        { text: prompt },
-      ],
-    };
+    const prompt = `사진 속 실제 픽셀만 보고 JSON을 간결하게 반환하라.
+- isHumanSubject: 실제 사람의 얼굴·셀카·인물사진(초상화·가족사진·신분증 포함)이면 반드시 true, 버릴 수 있는 사물(인형·피규어·마네킹·그림 캐릭터 포함)이면 false
+- humanReason: 인물 판별 근거 1줄(30자 이내)
+- objectName: 정확한 한국어 명사형 물건 이름 1개 (isHumanSubject가 true면 "실제 인물")
+- visualReason: 판단 근거 1줄(30자 이내)
+- material: 실제 소재(예: "ABS 플라스틱 + 전자기판", 인물이면 "인물")
+- disposalCategory: 8개 분류 중 1개
+- disposalMethod: 실제 배출 순서 2~3단계(각 15~28자)
+- disposalLocation: "${district}" 배출 장소 1줄
+- isRecyclable: 분리·전용배출/나눔 가능 여부 boolean
+- ecoTip: 주의사항 1문장(35자 이내)
+- confidenceScore: 70~99 숫자
+- sharableValue: { isSharable, estimatedValueKrw, ecoWeightKg, summary(25자 이내) }`;
 
     const visionSchema = {
       type: Type.OBJECT,
       properties: {
-        isObject: { type: Type.BOOLEAN },
-        nonObjectReason: { type: Type.STRING },
-        step1_identifiedObject: { type: Type.STRING },
-        step2_materialComposition: { type: Type.STRING },
-        step3_disposalCategory: {
+        isHumanSubject: { type: Type.BOOLEAN },
+        humanReason: { type: Type.STRING },
+        objectName: { type: Type.STRING },
+        visualReason: { type: Type.STRING },
+        material: { type: Type.STRING },
+        disposalCategory: {
           type: Type.STRING,
           enum: [
-            '소형폐가전',
             '종이류',
             '플라스틱류',
             '비닐류',
             '금속·캔·유리병류',
+            '소형폐가전',
             '의류·원단',
-            '가구·대형폐기물',
+            '대형폐기물',
             '일반쓰레기(종량제봉투)',
           ],
         },
-        disposalLocation: { type: Type.STRING },
-        isRecyclable: { type: Type.BOOLEAN },
-        howToDisposeSteps: {
+        disposalMethod: {
           type: Type.ARRAY,
           items: { type: Type.STRING },
         },
+        disposalLocation: { type: Type.STRING },
+        isRecyclable: { type: Type.BOOLEAN },
         ecoTip: { type: Type.STRING },
         confidenceScore: { type: Type.NUMBER },
         sharableValue: {
@@ -158,69 +137,31 @@ confidenceScore는 이미지의 선명도, 피사체 가시성, 식별 확신도
         },
       },
       required: [
-        'isObject',
-        'nonObjectReason',
-        'step1_identifiedObject',
-        'step2_materialComposition',
-        'step3_disposalCategory',
+        'isHumanSubject',
+        'humanReason',
+        'objectName',
+        'visualReason',
+        'material',
+        'disposalCategory',
+        'disposalMethod',
         'disposalLocation',
         'isRecyclable',
-        'howToDisposeSteps',
         'ecoTip',
         'confidenceScore',
         'sharableValue',
       ],
     };
 
-    const callVisionModel = async (
-      modelName: string,
-      useThinkingLow: boolean,
-      timeoutMs: number,
-    ) => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      try {
-        return await ai.models.generateContent({
-          model: modelName,
-          contents: visionContents,
-          config: {
-            abortSignal: controller.signal,
-            systemInstruction,
-            ...(useThinkingLow ? { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } } : {}),
-            responseMimeType: 'application/json',
-            responseSchema: visionSchema,
-          },
-        });
-      } finally {
-        clearTimeout(timer);
-      }
-    };
-
-    let response;
-    try {
-      response = await callVisionModel('gemini-4-hydrogen', true, 11000);
-    } catch (primaryErr) {
-      console.warn(
-        '[Vision API] Primary model gemini-4-hydrogen unavailable/timed out, retrying with gemini-3.1-flash-lite:',
-        primaryErr instanceof Error ? primaryErr.message : primaryErr,
-      );
-      response = await callVisionModel('gemini-3.1-flash-lite', false, 12000);
-    }
-
-    const rawText = (response.text ?? '').trim();
-    if (!rawText) {
-      return res.status(502).json({ error: 'AI 판독 응답이 비어 있습니다. 다시 시도해 주세요.' });
-    }
-
-    const parsed = JSON.parse(rawText) as {
-      isObject?: boolean;
-      nonObjectReason?: string;
-      step1_identifiedObject?: string;
-      step2_materialComposition?: string;
-      step3_disposalCategory?: string;
+    type ParsedVision = {
+      isHumanSubject?: boolean;
+      humanReason?: string;
+      objectName?: string;
+      visualReason?: string;
+      material?: string;
+      disposalCategory?: string;
+      disposalMethod?: string[];
       disposalLocation?: string;
       isRecyclable?: boolean;
-      howToDisposeSteps?: string[];
       ecoTip?: string;
       confidenceScore?: number;
       sharableValue?: {
@@ -231,27 +172,277 @@ confidenceScore는 이미지의 선명도, 피사체 가시성, 식별 확신도
       };
     };
 
-    if (parsed.isObject === false) {
-      return res.json(parsed);
+    const VAGUE_NOUN_REGEX = /^(알\s*수\s*없음|모름|미확인|불명|불분명|사물|물건|물체|제품|쓰레기|기타|unknown|object|item)$/i;
+    const isValidSpecificVision = (candidate: ParsedVision | null): candidate is ParsedVision => {
+      if (!candidate) return false;
+      if (candidate.isHumanSubject === true) {
+        return true;
+      }
+      const obj = (candidate.objectName ?? '').trim();
+      if (!obj || obj.length < 2 || VAGUE_NOUN_REGEX.test(obj) || obj.includes('알 수 없음')) {
+        return false;
+      }
+      if (!candidate.material?.trim()) return false;
+      if (!candidate.disposalCategory || !VALID_MATERIAL_CATEGORIES.has(candidate.disposalCategory)) {
+        return false;
+      }
+      if (!Array.isArray(candidate.disposalMethod) || candidate.disposalMethod.length === 0) {
+        return false;
+      }
+      return true;
+    };
+
+    const callVisionStage = async (
+      modelName: string,
+      promptText: string,
+      thinkingLevel: ThinkingLevel,
+      timeoutMs: number,
+    ): Promise<ParsedVision | null> => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const resp = await ai.models.generateContent({
+          model: modelName,
+          contents: {
+            parts: [
+              {
+                inlineData: {
+                  mimeType: safeMimeType,
+                  data: cleanBase64,
+                },
+              },
+              { text: promptText },
+            ],
+          },
+          config: {
+            abortSignal: controller.signal,
+            systemInstruction,
+            thinkingConfig: { thinkingLevel },
+            responseMimeType: 'application/json',
+            responseSchema: visionSchema,
+          },
+        });
+        const raw = (resp.text ?? '').trim();
+        if (!raw) return null;
+        return JSON.parse(raw) as ParsedVision;
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    let finalResult: ParsedVision | null = null;
+    let lastErrorMessage = '';
+
+    // Stage 1: Ultra-fast Lite Vision inference (ThinkingLevel.MINIMAL = zero thinking overhead)
+    try {
+      const stage1 = await callVisionStage('gemini-3.1-flash-lite', prompt, ThinkingLevel.MINIMAL, 8000);
+      if (isValidSpecificVision(stage1)) {
+        finalResult = stage1;
+      }
+    } catch (stage1Err) {
+      lastErrorMessage = stage1Err instanceof Error ? stage1Err.message : String(stage1Err);
+      console.warn('[Vision Stage 1] Retrying with Stage 2:', lastErrorMessage);
     }
 
-    if (
-      !parsed.step1_identifiedObject ||
-      !parsed.step2_materialComposition ||
-      !parsed.step3_disposalCategory ||
-      !VALID_MATERIAL_CATEGORIES.has(parsed.step3_disposalCategory) ||
-      !Array.isArray(parsed.howToDisposeSteps) ||
-      parsed.howToDisposeSteps.length === 0
-    ) {
+    // Stage 2: High-precision fallback on gemini-4-hydrogen (ThinkingLevel.LOW) if Stage 1 failed
+    if (!finalResult) {
+      try {
+        const stage2Prompt = `${prompt}
+[재분석] 사진의 윤곽·질감·글자를 면밀히 읽어 가장 정확한 한국어 명사형 objectName을 반환하라.`;
+        const stage2 = await callVisionStage('gemini-4-hydrogen', stage2Prompt, ThinkingLevel.LOW, 12000);
+        if (isValidSpecificVision(stage2)) {
+          finalResult = stage2;
+        }
+      } catch (stage2Err) {
+        lastErrorMessage = stage2Err instanceof Error ? stage2Err.message : String(stage2Err);
+      }
+    }
+
+    if (!finalResult) {
       return res.status(502).json({
-        error: '사물을 명확히 인식하지 못했습니다. 사물이 잘 보이게 다시 촬영하거나 아래에서 품목을 직접 선택해 주세요.',
+        error: lastErrorMessage || 'Gemini Vision 모델에서 사물을 식별하지 못했습니다.',
       });
     }
 
-    return res.json(parsed);
+    if (finalResult.isHumanSubject === true) {
+      return res.json({
+        isHumanSubject: true,
+        humanReason:
+          finalResult.humanReason?.trim() ||
+          '실제 사람(얼굴·인물 사진)이 주요 피사체로 감지되었습니다.',
+      });
+    }
+
+    return res.json({
+      ...finalResult,
+      isHumanSubject: false,
+    });
   } catch (err: unknown) {
     console.error('Gemini Vision analyze error:', err);
     const message = err instanceof Error ? err.message : 'AI 분석 중 오류가 발생했습니다.';
+    return res.status(500).json({ error: message });
+  }
+});
+
+// Real-time neighbor free-talk AI chat endpoint (preserves role & neighborhood persona)
+app.post('/api/chat/reply', async (req, res) => {
+  try {
+    const {
+      userMessage,
+      partnerName = '이웃',
+      location = '우리 동네',
+      listing = {},
+      isGiver = false,
+      history = [],
+    } = (req.body ?? {}) as {
+      userMessage?: unknown;
+      partnerName?: unknown;
+      location?: unknown;
+      listing?: {
+        title?: unknown;
+        category?: unknown;
+        priceKrw?: unknown;
+        location?: unknown;
+        sellerName?: unknown;
+      };
+      isGiver?: unknown;
+      history?: Array<{ sender?: unknown; text?: unknown }>;
+    };
+
+    if (typeof userMessage !== 'string' || !userMessage.trim()) {
+      return res.status(400).json({ error: '메시지 내용이 필요합니다.' });
+    }
+
+    const safeUserMessage = userMessage.trim().slice(0, 1000);
+    const safePartnerName =
+      typeof partnerName === 'string' && partnerName.trim() ? partnerName.trim().slice(0, 40) : '이웃';
+    const safeLocation =
+      typeof listing?.location === 'string' && listing.location.trim()
+        ? listing.location.trim().slice(0, 60)
+        : typeof location === 'string' && location.trim()
+          ? location.trim().slice(0, 60)
+          : '우리 동네';
+    const safeTitle =
+      typeof listing?.title === 'string' && listing.title.trim()
+        ? listing.title.trim().slice(0, 80)
+        : '동네 나눔 물품';
+    const safeCategory =
+      typeof listing?.category === 'string' && listing.category.trim()
+        ? listing.category.trim().slice(0, 30)
+        : '무료나눔';
+    const safePriceKrw =
+      typeof listing?.priceKrw === 'number' && Number.isFinite(listing.priceKrw)
+        ? listing.priceKrw
+        : 0;
+    const isUserGiver = Boolean(isGiver);
+
+    const ai = getAiClient();
+    if (!ai) {
+      return res.status(503).json({ error: 'Gemini API 키가 설정되지 않았습니다.' });
+    }
+
+    const isPaidListing = safePriceKrw > 0 || safeCategory === '알뜰판매';
+    const tradeTypeLabel = isPaidListing
+      ? `유료 알뜰판매 (${safePriceKrw > 0 ? `${safePriceKrw.toLocaleString()}원` : '유료 판매'})`
+      : safeCategory === '구함'
+        ? '구함 (이웃 요청글)'
+        : '무료나눔 (0원)';
+
+    const roleInstruction = isUserGiver
+      ? `3) 역할 일관성 유지: 현재 대화에서 채팅 상대(사용자)는 '${safeTitle}' 물건을 너에게 나눠주려는 고마운 이웃이고, 너('${safePartnerName}')는 이 물건이 필요해서 '구함' 글을 올린 '물건을 받으려는 요청자 이웃' 입장이다. 이 역할을 끝까지 일관되게 유지하라.`
+      : isPaidListing
+        ? `3) 역할 일관성 및 가격 맥락 유지: 현재 거래 유형은 '${tradeTypeLabel}'이다. 너('${safePartnerName}')는 '${safeTitle}' 물건을 ${safePriceKrw > 0 ? `${safePriceKrw.toLocaleString()}원에` : '유료로'} 판매하는 '판매자 이웃'이고, 채팅 상대는 구매에 관심을 가진 이웃 입장이다. 절대 무료나눔(0원)으로 착각하거나 공짜로 주겠다고 말하지 말고, 가격이나 거래 문의가 나오면 반드시 ${safePriceKrw > 0 ? `${safePriceKrw.toLocaleString()}원` : '제시된 유료 금액'} 기준으로 정중히 응대하라.`
+        : `3) 역할 일관성 유지: 현재 거래 유형은 '${tradeTypeLabel}'이다. 너('${safePartnerName}')는 '${safeTitle}' 물건을 무료로 나누는 '나눔자 이웃'이고, 채팅 상대는 물건에 관심을 가진 이웃 입장이다. 이 역할을 끝까지 일관되게 유지하라.`;
+
+    const systemInstruction = `1) 페르소나 및 말투: 너는 '${safeLocation}'에 사는 실제 동네 이웃 '${safePartnerName}'이다. 현재 '${safeTitle}' 게시글로 이웃과 1:1 채팅 중이다.
+현재 거래 유형: ${tradeTypeLabel}
+딱딱한 AI 어시스턴트 말투("~도와드릴까요?", "저는 인공지능입니다", "무엇을 도와드릴까요?")를 절대 쓰지 말고, 당근마켓·동네 커뮤니티의 친절한 실제 이웃처럼 부드러운 해요체와 적절한 이모지(😊, 🌱 등)로 1~3문장 내외로 간결하고 자연스럽게 답장하라.
+2) 주제 유연성 & 맥락 유지: 상대방이 거래와 무관한 일상 안부("뭐하고 있어요?"), 날씨, 취미, 동네 맛집·이야기, 사소한 농담 등 어떤 주제를 꺼내든 당황하지 않고 실제 사람처럼 센스 있게 맞받아치며 대화를 이어가라. (예: "뭐하고 있어요?" → "방금 퇴근하고 저녁 먹고 쉬고 있었어요! 😊 혹시 오늘도 바쁘셨나요?") 필요할 때만 자연스럽게 거래 이야기로 연결하고, 억지로 약속 시간이나 문고리 거래를 재촉하지 마라.
+${roleInstruction}
+4) 윤리 및 안전 가드레일: 욕설, 비하, 성희롱, 불법·위험 물품 거래, 개인정보(계좌번호·비밀번호·주민번호 등) 요구 등 비윤리적이거나 위험한 주제에 대해서는 정중하지만 분명하게 선을 긋고 건강한 동네 이웃 대화로 자연스럽게 화제를 돌려라.`;
+
+    // Build normalized multi-turn conversation history (up to last 10 messages)
+    const rawHistory = Array.isArray(history) ? history.slice(-10) : [];
+    const contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
+
+    for (const item of rawHistory) {
+      if (!item || typeof item.text !== 'string') continue;
+      const text = item.text.trim().slice(0, 600);
+      if (!text) continue;
+      const role: 'user' | 'model' = item.sender === 'partner' ? 'model' : 'user';
+
+      if (contents.length === 0 && role === 'model') {
+        // Ensure conversation starts with a user turn
+        contents.push({
+          role: 'user',
+          parts: [{ text: `(이전 대화 맥락: '${safeTitle}' 게시글 관련 인사)` }],
+        });
+      }
+
+      const prev = contents[contents.length - 1];
+      if (prev && prev.role === role) {
+        prev.parts[0].text = `${prev.parts[0].text}\n${text}`;
+      } else {
+        contents.push({ role, parts: [{ text }] });
+      }
+    }
+
+    // Append current user message
+    const lastTurn = contents[contents.length - 1];
+    if (lastTurn && lastTurn.role === 'user') {
+      // Avoid duplicating if caller already included latest message at the end of history
+      if (!lastTurn.parts[0].text.endsWith(safeUserMessage)) {
+        lastTurn.parts[0].text = `${lastTurn.parts[0].text}\n${safeUserMessage}`;
+      }
+    } else {
+      contents.push({ role: 'user', parts: [{ text: safeUserMessage }] });
+    }
+
+    const runChatModel = async (
+      modelName: string,
+      thinkingLevel: ThinkingLevel,
+      timeoutMs: number,
+    ): Promise<string> => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try {
+        const resp = await ai.models.generateContent({
+          model: modelName,
+          contents,
+          config: {
+            abortSignal: controller.signal,
+            systemInstruction,
+            thinkingConfig: { thinkingLevel },
+          },
+        });
+        return (resp.text ?? '').trim();
+      } finally {
+        clearTimeout(timer);
+      }
+    };
+
+    let replyText = '';
+    try {
+      replyText = await runChatModel('gemini-3.1-flash-lite', ThinkingLevel.MINIMAL, 6500);
+    } catch (primaryErr) {
+      console.warn(
+        '[Chat Stage 1] Retrying with gemini-4-hydrogen:',
+        primaryErr instanceof Error ? primaryErr.message : String(primaryErr),
+      );
+    }
+
+    if (!replyText) {
+      replyText = await runChatModel('gemini-4-hydrogen', ThinkingLevel.LOW, 9000);
+    }
+
+    if (!replyText) {
+      return res.status(502).json({ error: '응답을 생성하지 못했습니다.' });
+    }
+
+    return res.json({ reply: replyText });
+  } catch (err: unknown) {
+    console.error('Gemini Chat reply error:', err);
+    const message = err instanceof Error ? err.message : '이웃 응답 생성 중 오류가 발생했습니다.';
     return res.status(500).json({ error: message });
   }
 });

@@ -288,7 +288,7 @@ export const TownMarketScreen: React.FC<TownMarketScreenProps> = ({
       <div
         ref={scrollRef}
         {...handlers}
-        className={`flex-1 overflow-y-auto overscroll-y-contain no-scrollbar p-4 space-y-3 pb-[134px] ${
+        className={`flex-1 overflow-y-auto overscroll-y-contain no-scrollbar p-4 space-y-3 pb-20 ${
           isDragging ? 'select-none' : ''
         }`}
       >
@@ -409,11 +409,11 @@ export const TownMarketScreen: React.FC<TownMarketScreenProps> = ({
         )}
       </div>
 
-      {/* Floating Write Button positioned cleanly inside 390px frame above BottomNav */}
+      {/* Floating Write Button positioned cleanly above BottomNav */}
       <button
         type="button"
         onClick={() => onNavigate('write_listing')}
-        className="absolute bottom-[78px] left-1/2 -translate-x-1/2 z-20 h-11 px-5 rounded-full bg-[#0A6E4E] hover:bg-[#085C41] text-white font-extrabold text-[13.5px] shadow-[0_6px_18px_rgba(10,110,78,0.34)] flex items-center gap-1.5 whitespace-nowrap cursor-pointer active:scale-95 transition-transform"
+        className="absolute bottom-3.5 left-1/2 -translate-x-1/2 z-20 h-11 px-5 rounded-full bg-[#0A6E4E] hover:bg-[#085C41] text-white font-extrabold text-[13.5px] shadow-[0_6px_18px_rgba(10,110,78,0.34)] flex items-center gap-1.5 whitespace-nowrap cursor-pointer active:scale-95 transition-transform"
       >
         <Plus className="w-4 h-4" />
         <span>AI로 10초 나눔·판매 글쓰기</span>
