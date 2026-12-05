@@ -53,8 +53,9 @@ app.post('/api/vision/analyze', async (req, res) => {
     const allowedMimeTypes = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
     const safeMimeType = allowedMimeTypes.has(mimeType) ? mimeType : 'image/jpeg';
 
-    const cleanBase64 = imageBase64.includes(',') ? imageBase64.split(',')[1] : imageBase64;
-    if (!cleanBase64 || cleanBase64.length > 10 * 1024 * 1024) {
+    const rawStripped = imageBase64.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/i, '').trim();
+    const cleanBase64 = (rawStripped.includes(',') ? rawStripped.split(',')[1] || '' : rawStripped).trim();
+    if (!cleanBase64 || cleanBase64.length < 20 || cleanBase64.length > 10 * 1024 * 1024) {
       return res.status(400).json({ error: '이미지 크기가 너무 크거나 형식이 올바르지 않습니다.' });
     }
 
@@ -195,7 +196,7 @@ app.post('/api/vision/analyze', async (req, res) => {
     const callVisionStage = async (
       modelName: string,
       promptText: string,
-      thinkingLevel: ThinkingLevel,
+      thinkingConfig: { thinkingBudget?: number; thinkingLevel?: ThinkingLevel } | null,
       timeoutMs: number,
     ): Promise<ParsedVision | null> => {
       const controller = new AbortController();
@@ -217,7 +218,7 @@ app.post('/api/vision/analyze', async (req, res) => {
           config: {
             abortSignal: controller.signal,
             systemInstruction,
-            thinkingConfig: { thinkingLevel },
+            ...(thinkingConfig ? { thinkingConfig } : {}),
             responseMimeType: 'application/json',
             responseSchema: visionSchema,
           },
@@ -233,28 +234,58 @@ app.post('/api/vision/analyze', async (req, res) => {
     let finalResult: ParsedVision | null = null;
     let lastErrorMessage = '';
 
-    // Stage 1: Ultra-fast Lite Vision inference (ThinkingLevel.MINIMAL = zero thinking overhead)
+    // Stage 1: Official gemini-2.5-flash (thinkingBudget: 0 for zero-latency vision)
     try {
-      const stage1 = await callVisionStage('gemini-3.1-flash-lite', prompt, ThinkingLevel.MINIMAL, 8000);
+      const stage1 = await callVisionStage(
+        'gemini-2.5-flash',
+        prompt,
+        { thinkingBudget: 0 },
+        9000,
+      );
       if (isValidSpecificVision(stage1)) {
         finalResult = stage1;
       }
     } catch (stage1Err) {
       lastErrorMessage = stage1Err instanceof Error ? stage1Err.message : String(stage1Err);
-      console.warn('[Vision Stage 1] Retrying with Stage 2:', lastErrorMessage);
+      console.warn('[Vision Stage 1 gemini-2.5-flash] Retrying with gemini-2.5-flash-lite:', lastErrorMessage);
     }
 
-    // Stage 2: High-precision fallback on gemini-4-hydrogen (ThinkingLevel.LOW) if Stage 1 failed
+    // Stage 2: Automatic retry on gemini-2.5-flash-lite if Stage 1 failed
     if (!finalResult) {
       try {
         const stage2Prompt = `${prompt}
 [재분석] 사진의 윤곽·질감·글자를 면밀히 읽어 가장 정확한 한국어 명사형 objectName을 반환하라.`;
-        const stage2 = await callVisionStage('gemini-4-hydrogen', stage2Prompt, ThinkingLevel.LOW, 12000);
+        const stage2 = await callVisionStage(
+          'gemini-2.5-flash-lite',
+          stage2Prompt,
+          { thinkingBudget: 0 },
+          9000,
+        );
         if (isValidSpecificVision(stage2)) {
           finalResult = stage2;
         }
       } catch (stage2Err) {
         lastErrorMessage = stage2Err instanceof Error ? stage2Err.message : String(stage2Err);
+        console.warn('[Vision Stage 2 gemini-2.5-flash-lite] Retrying with gemini-4-hydrogen:', lastErrorMessage);
+      }
+    }
+
+    // Stage 3: High-precision fallback on gemini-4-hydrogen
+    if (!finalResult) {
+      try {
+        const stage3Prompt = `${prompt}
+[최종 정밀 판독] 사진 속 핵심 사물을 가장 자연스러운 한국어 명사형 objectName으로 판별하라.`;
+        const stage3 = await callVisionStage(
+          'gemini-4-hydrogen',
+          stage3Prompt,
+          { thinkingLevel: ThinkingLevel.LOW },
+          10000,
+        );
+        if (isValidSpecificVision(stage3)) {
+          finalResult = stage3;
+        }
+      } catch (stage3Err) {
+        lastErrorMessage = stage3Err instanceof Error ? stage3Err.message : String(stage3Err);
       }
     }
 
@@ -400,7 +431,7 @@ ${roleInstruction}
 
     const runChatModel = async (
       modelName: string,
-      thinkingLevel: ThinkingLevel,
+      thinkingLevel: ThinkingLevel | null,
       timeoutMs: number,
     ): Promise<string> => {
       const controller = new AbortController();
@@ -412,7 +443,7 @@ ${roleInstruction}
           config: {
             abortSignal: controller.signal,
             systemInstruction,
-            thinkingConfig: { thinkingLevel },
+            ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {}),
           },
         });
         return (resp.text ?? '').trim();
@@ -432,7 +463,18 @@ ${roleInstruction}
     }
 
     if (!replyText) {
-      replyText = await runChatModel('gemini-4-hydrogen', ThinkingLevel.LOW, 9000);
+      try {
+        replyText = await runChatModel('gemini-4-hydrogen', ThinkingLevel.LOW, 8500);
+      } catch (stage2Err) {
+        console.warn(
+          '[Chat Stage 2] Retrying with gemini-2.5-flash:',
+          stage2Err instanceof Error ? stage2Err.message : String(stage2Err),
+        );
+      }
+    }
+
+    if (!replyText) {
+      replyText = await runChatModel('gemini-2.5-flash', null, 9000);
     }
 
     if (!replyText) {

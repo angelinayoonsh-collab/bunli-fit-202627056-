@@ -79,10 +79,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   const handleAlbumChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      await onAlbumUploadAnalyze(file);
-    }
     e.target.value = '';
+    if (!file || isAnalyzingAlbum) return;
+    await onAlbumUploadAnalyze(file);
   };
 
   return (

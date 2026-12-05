@@ -264,12 +264,17 @@ export const CalendarScreen: React.FC<CalendarScreenProps> = ({ profile, onNavig
 
 interface MapScreenProps {
   profile: UserProfile;
+  isOverlayOpen?: boolean;
   onNavigate: (screen: ScreenId) => void;
 }
 
 type BinFilter = '전체' | '폐건전지·형광등' | '소형가전' | '의류수거함' | '투명페트병';
 
-export const MapScreen: React.FC<MapScreenProps> = ({ profile, onNavigate }) => {
+export const MapScreen: React.FC<MapScreenProps> = ({
+  profile,
+  isOverlayOpen = false,
+  onNavigate,
+}) => {
   const [filter, setFilter] = useState<BinFilter>('전체');
   const [satellite, setSatellite] = useState(false);
   const [showNavSheet, setShowNavSheet] = useState(false);
@@ -427,25 +432,30 @@ export const MapScreen: React.FC<MapScreenProps> = ({ profile, onNavigate }) => 
 
       {/* Scrollable Map + Detail Card */}
       <div className="flex-1 overflow-y-auto no-scrollbar px-4 pb-[86px] space-y-3">
-        {/* Leaflet Map Frame */}
-        <div className="relative h-[305px] rounded-3xl overflow-hidden border border-[#DCE3DF] bg-[#EAF0ED]">
-          <div ref={mapContainerRef} className="w-full h-full" />
+        {/* Leaflet Map Frame (strictly isolated z-0 stacking context so internal panes/controls never bleed into outer modals) */}
+        <div className="relative z-0 isolate h-[305px] rounded-3xl overflow-hidden border border-[#DCE3DF] bg-[#EAF0ED]">
+          <div ref={mapContainerRef} className="w-full h-full relative z-0" />
 
           {/* Satellite Toggle Top-Right */}
           <button
             type="button"
+            disabled={isOverlayOpen}
             onClick={() => setSatellite((v) => !v)}
             className={`absolute top-3 right-3 z-20 px-3 py-1.5 rounded-full text-[12px] font-extrabold shadow-md border cursor-pointer transition-colors ${
               satellite
                 ? 'bg-[#0A6E4E] text-white border-[#0A6E4E]'
                 : 'bg-white text-[#141A17] border-[#DCE3DF]'
-            }`}
+            } ${isOverlayOpen ? 'pointer-events-none' : ''}`}
           >
             🛰️ {satellite ? '일반지도' : '위성지도'}
           </button>
 
           {/* Zoom +/- & Recenter Controls Bottom-Right */}
-          <div className="absolute bottom-3 right-3 z-[400] flex flex-col items-center">
+          <div
+            className={`absolute bottom-3 right-3 z-20 flex flex-col items-center ${
+              isOverlayOpen ? 'pointer-events-none' : ''
+            }`}
+          >
             <div className="bg-white/95 backdrop-blur-sm rounded-2xl shadow-md border border-gray-200 overflow-hidden flex flex-col">
               <button
                 type="button"
@@ -528,8 +538,8 @@ export const MapScreen: React.FC<MapScreenProps> = ({ profile, onNavigate }) => 
 
       {/* External Navigation App Bottom Sheet */}
       {showNavSheet && (
-        <div className="absolute inset-0 z-50 bg-black/45 flex items-end justify-center">
-          <div className="w-full bg-white rounded-t-3xl p-5 shadow-2xl">
+        <div className="absolute inset-0 z-[9998] bg-black/45 flex items-end justify-center">
+          <div className="relative z-[9999] w-full bg-white rounded-t-3xl p-5 shadow-2xl">
             <div className="w-10 h-1 bg-[#DCE3DF] rounded-full mx-auto mb-3.5" />
             <div className="flex items-center justify-between mb-3">
               <h3 className="text-[16px] font-extrabold text-[#141A17]">길찾기 지도앱 연결</h3>

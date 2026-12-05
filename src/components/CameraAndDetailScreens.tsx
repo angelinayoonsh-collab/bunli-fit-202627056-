@@ -19,10 +19,11 @@ import {
   Plus,
   ZoomIn,
   ExternalLink,
+  Search,
 } from 'lucide-react';
 import { MaterialCategory, ScanResult, ScreenId, UserProfile } from '../types';
 import { VISUAL_ASSETS } from '../data/mockVisuals';
-import { compressSourceToJpeg320 } from '../utils/imageVision';
+import { compressSourceToJpeg256 } from '../utils/imageVision';
 
 export interface ImageAnalysisPayload {
   dataUrl: string;
@@ -78,7 +79,7 @@ export const AnalysisProgressOverlay: React.FC<AnalysisProgressOverlayProps> = (
       role="dialog"
       aria-modal="true"
       aria-label="AI 실시간 사물 판독 진행 중"
-      className="absolute inset-0 z-[80] bg-black/75 backdrop-blur-md flex flex-col items-center justify-center px-6 py-8 text-white pointer-events-auto select-none"
+      className="absolute inset-0 z-[9995] bg-black/75 backdrop-blur-md flex flex-col items-center justify-center px-6 py-8 text-white pointer-events-auto select-none"
     >
       {/* Thumbnail with animated emerald laser scan line & spinner */}
       <div className="relative w-52 h-52 rounded-[26px] overflow-hidden border-2 border-[#40916C]/80 shadow-2xl bg-[#101814] mb-6">
@@ -212,7 +213,7 @@ export const HumanSubjectBlockedModal: React.FC<HumanSubjectBlockedModalProps> =
       role="dialog"
       aria-modal="true"
       aria-labelledby="human-blocked-title"
-      className="absolute inset-0 z-[85] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
+      className="absolute inset-0 z-[9995] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
     >
       <div className="w-full max-w-[344px] max-h-[92%] overflow-y-auto no-scrollbar rounded-3xl bg-white p-5 shadow-2xl border border-[#E5EBE7] space-y-3.5 relative">
         {onClose && (
@@ -285,6 +286,170 @@ export const HumanSubjectBlockedModal: React.FC<HumanSubjectBlockedModalProps> =
   );
 };
 
+interface VisionFallbackSearchModalProps {
+  previewUrl: string;
+  district: string;
+  failureHint?: string;
+  onSubmitManualItem: (itemName: string, previewUrl: string) => void;
+  onRetake: () => void;
+  onClose: () => void;
+}
+
+const FALLBACK_QUICK_CHIPS = [
+  '투명 생수 페트병',
+  '플라스틱 배달용기',
+  '택배 종이박스',
+  '보조배터리·소형가전',
+  '알루미늄 캔',
+  '유리병',
+] as const;
+
+export const VisionFallbackSearchModal: React.FC<VisionFallbackSearchModalProps> = ({
+  previewUrl,
+  district,
+  failureHint,
+  onSubmitManualItem,
+  onRetake,
+  onClose,
+}) => {
+  const [query, setQuery] = useState('');
+  const trimmedQuery = query.trim();
+
+  const naverUrl = trimmedQuery
+    ? `https://search.naver.com/search.naver?query=${encodeURIComponent(`${trimmedQuery} 분리배출 버리는 법`)}`
+    : 'https://m.search.naver.com/search.naver?query=%EB%84%A4%EC%9D%B4%EB%B2%84+%EC%8A%A4%EB%A7%88%ED%8A%B8%EB%A0%8C%EC%A6%88';
+
+  const googleLensUrl = trimmedQuery
+    ? `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(`${trimmedQuery} 분리수거`)}`
+    : 'https://lens.google.com/';
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!trimmedQuery) return;
+    onSubmitManualItem(trimmedQuery, previewUrl);
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="vision-fallback-title"
+      className="absolute inset-0 z-[9995] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
+    >
+      <div className="w-full max-w-[348px] max-h-[92%] overflow-y-auto no-scrollbar rounded-3xl bg-white p-5 shadow-2xl border border-[#E5EBE7] space-y-3.5 relative text-[#141A17]">
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="검색 창 닫기"
+          className="absolute top-3.5 right-3.5 w-8 h-8 rounded-full bg-[#F2F5F3] hover:bg-[#E5EBE7] text-[#5C6660] flex items-center justify-center cursor-pointer"
+        >
+          <X className="w-4 h-4" />
+        </button>
+
+        <div className="flex flex-col items-center text-center pt-1">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#EAF7F1] border border-[#CBEBD8] text-[#0A6E4E] text-[11.5px] font-extrabold mb-2.5">
+            <Search className="w-3.5 h-3.5" />
+            직접 입력 · 외부 렌즈 찾기
+          </span>
+
+          {previewUrl && (
+            <div className="w-20 h-20 rounded-2xl overflow-hidden border border-[#DCE3DF] mb-2.5 shadow-xs bg-[#F7F9F8]">
+              <img
+                src={previewUrl}
+                alt="촬영한 사물 미리보기"
+                className="w-full h-full object-cover"
+              />
+            </div>
+          )}
+
+          <h3
+            id="vision-fallback-title"
+            className="text-[17.5px] font-extrabold text-[#141A17] leading-snug mb-1"
+          >
+            물건 이름을 직접 알려주세요
+          </h3>
+          <p className="text-[12px] text-[#5C6660] leading-relaxed break-keep">
+            {failureHint
+              ? `${failureHint} · `
+              : '사진 자동 인식이 잠시 지연되고 있어요. '}
+            이름을 입력하시면{' '}
+            <strong className="text-[#0A6E4E]">{district}</strong> 기준 분리배출 방법을 바로 찾아드릴게요.
+          </p>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-2">
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="예: 투명 페트병, 택배박스, 보조배터리"
+              className="flex-1 min-w-0 h-11 px-3.5 rounded-xl border border-[#DCE3DF] bg-[#F7F9F8] focus:bg-white focus:border-[#0A6E4E] focus:outline-none text-[13px] font-semibold text-[#141A17] placeholder:text-[#8E9892]"
+            />
+            <button
+              type="submit"
+              disabled={!trimmedQuery}
+              className="h-11 px-4 rounded-xl bg-[#0A6E4E] hover:bg-[#085C41] disabled:bg-[#B4C4BC] text-white font-extrabold text-[13px] shrink-0 cursor-pointer transition-colors"
+            >
+              찾기
+            </button>
+          </div>
+        </form>
+
+        <div className="flex flex-wrap gap-1.5">
+          {FALLBACK_QUICK_CHIPS.map((chip) => (
+            <button
+              key={chip}
+              type="button"
+              onClick={() => onSubmitManualItem(chip, previewUrl)}
+              className="px-2.5 py-1.5 rounded-xl bg-[#F4F7F5] hover:bg-[#EAF7F1] border border-[#DCE3DF] hover:border-[#0A6E4E] text-[11.5px] font-bold text-[#2D3832] hover:text-[#0A6E4E] cursor-pointer transition-colors"
+            >
+              {chip}
+            </button>
+          ))}
+        </div>
+
+        <div className="pt-1 border-t border-[#EDF1EE] space-y-2">
+          <p className="text-[11px] font-bold text-[#6B756F]">
+            외부 이미지·포털 검색으로 바로 확인하기
+          </p>
+          <a
+            href={naverUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#CBEBD8] bg-[#F1FBF5] hover:bg-[#E4F7EC] text-[#047857] font-bold text-[12.5px] flex items-center justify-between gap-2 transition-colors"
+          >
+            <span className="truncate">
+              🟢 {trimmedQuery ? `네이버에서 '${trimmedQuery}' 검색` : '네이버 스마트렌즈 · 검색 열기'}
+            </span>
+            <ExternalLink className="w-4 h-4 shrink-0 opacity-80" />
+          </a>
+          <a
+            href={googleLensUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#DBEAFE] bg-[#EFF6FF] hover:bg-[#E0EEFF] text-[#1D4ED8] font-bold text-[12.5px] flex items-center justify-between gap-2 transition-colors"
+          >
+            <span className="truncate">
+              🔍 {trimmedQuery ? `구글에서 '${trimmedQuery}' 찾기` : '구글 렌즈 · 이미지 검색 열기'}
+            </span>
+            <ExternalLink className="w-4 h-4 shrink-0 opacity-80" />
+          </a>
+        </div>
+
+        <button
+          type="button"
+          onClick={onRetake}
+          className="w-full h-10 rounded-xl border border-[#DCE3DF] bg-white hover:bg-[#F7F9F8] text-[#3E4943] font-bold text-[12.5px] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+        >
+          <Camera className="w-4 h-4" />
+          <span>다른 사진 다시 촬영하기</span>
+        </button>
+      </div>
+    </div>
+  );
+};
+
 type QuickMaterialKey =
   | 'pet'
   | 'plastic'
@@ -301,7 +466,7 @@ interface LiveCameraScreenProps {
   visionError?: string | null;
   onClearVisionError?: () => void;
   onClose: () => void;
-  onAnalyzeImage: (input: File | ImageAnalysisPayload) => Promise<void>;
+  onAnalyzeImage: (input: File | string | ImageAnalysisPayload) => Promise<void>;
   onQuickClassifyResult: (result: ScanResult) => void;
 }
 
@@ -425,7 +590,7 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
 
   const cssZoomScale = Math.max(1, zoomLevel / Math.max(1, appliedHwZoom));
 
-  const runImmediateAnalysis = async (input: File | ImageAnalysisPayload) => {
+  const runImmediateAnalysis = async (input: File | string | ImageAnalysisPayload) => {
     if (analyzing || isAnalyzing) return;
     onClearVisionError?.();
     setAnalyzing(true);
@@ -447,7 +612,7 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
       video.videoHeight > 0
     ) {
       try {
-        const compressed = compressSourceToJpeg320(
+        const compressed = compressSourceToJpeg256(
           video,
           video.videoWidth,
           video.videoHeight,
@@ -737,28 +902,8 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
         </button>
       </header>
 
-      {/* Real API / Network Error Diagnostic Banner (only shown on actual failure, never fake data) */}
-      {visionError && (
-        <div className="relative z-30 mx-4 mt-3 px-3.5 py-2.5 rounded-2xl bg-[#7F1D1D]/95 backdrop-blur-sm border border-[#FCA5A5]/40 text-white flex items-start justify-between gap-2.5">
-          <div className="text-[12px] leading-snug break-words min-w-0">
-            <div className="font-extrabold text-[#FECACA] mb-0.5">AI 판독 오류 진단</div>
-            <div className="text-white/95">{visionError}</div>
-          </div>
-          {onClearVisionError && (
-            <button
-              type="button"
-              onClick={onClearVisionError}
-              aria-label="오류 닫기"
-              className="w-6 h-6 rounded-full bg-white/15 flex items-center justify-center shrink-0 cursor-pointer"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
-      )}
-
       {/* Calm Virtual Viewfinder Preview Note (no red error alert!) */}
-      {isVirtualPreview && !cameraReady && !visionError && (
+      {isVirtualPreview && !cameraReady && (
         <div className="relative z-20 mx-4 mt-3 px-3.5 py-2 rounded-2xl bg-white/12 backdrop-blur-sm border border-white/15 text-white/95 flex items-center justify-center gap-2 pointer-events-none">
           <Sparkles className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
           <p className="text-[11.5px] font-semibold leading-snug text-center">
