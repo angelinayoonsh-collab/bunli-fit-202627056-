@@ -15,7 +15,12 @@ const PORT = Number(process.env.PORT) || 3000;
 app.use(express.json({ limit: '12mb' }));
 
 function getAiClient() {
-  const apiKey = process.env.GEMINI_API_KEY || process.env.API_KEY;
+  const apiKey =
+    process.env.GEMINI_API_KEY ||
+    process.env.API_KEY ||
+    process.env.GOOGLE_API_KEY ||
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
+    process.env.VITE_GEMINI_API_KEY;
   if (!apiKey) {
     return null;
   }

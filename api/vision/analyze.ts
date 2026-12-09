@@ -65,7 +65,12 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
       return sendJson(res, 400, { error: '이미지 크기가 너무 크거나 형식이 올바르지 않습니다.' });
     }
 
-    const apiKey = process.env.GEMINI_API_KEY || process.env.API_KEY;
+    const apiKey =
+      process.env.GEMINI_API_KEY ||
+      process.env.API_KEY ||
+      process.env.GOOGLE_API_KEY ||
+      process.env.GOOGLE_GENERATIVE_AI_API_KEY ||
+      process.env.VITE_GEMINI_API_KEY;
     if (!apiKey) {
       return sendJson(res, 503, {
         error: 'GEMINI_API_KEY 또는 API_KEY 환경 변수가 설정되지 않았습니다.',
