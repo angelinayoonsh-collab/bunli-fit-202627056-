@@ -249,7 +249,7 @@ const SwipeableChatRow: React.FC<SwipeableChatRowProps> = ({
           }
         }}
         style={{ transform: `translateX(${offsetX}px)` }}
-        className={`relative z-10 w-full bg-white px-4 py-3.5 flex items-center gap-3 text-left hover:bg-[#F7FAF8] cursor-pointer ${
+        className={`relative z-10 w-full bg-white px-4 py-3.5 flex items-center gap-3 text-left hover:bg-[#F7FAF8] cursor-pointer touch-pan-y ${
           dragOffsetX === null ? 'transition-transform duration-200 ease-out' : ''
         }`}
       >
@@ -787,7 +787,7 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
   };
 
   return (
-    <div className="flex-1 flex flex-col bg-[#F5F7F6] overflow-hidden relative">
+    <div className="flex-1 h-full min-h-0 flex flex-col bg-[#F5F7F6] overflow-hidden relative">
       {/* Header */}
       <header className="h-[54px] px-4 bg-white border-b border-[#EEF2EF] flex items-center justify-between shrink-0">
         <button
@@ -1112,7 +1112,7 @@ export const ChatRoomScreen: React.FC<ChatRoomScreenProps> = ({
       )}
 
       {/* Input Bar */}
-      <div className="bg-white border-t border-[#E5EBE7] px-3 py-2.5 flex items-center gap-2 shrink-0">
+      <div className="bg-white border-t border-[#E5EBE7] px-3 pt-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] flex items-center gap-2 shrink-0">
         <button
           type="button"
           disabled={isThreadCompleted}

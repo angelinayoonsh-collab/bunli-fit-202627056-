@@ -242,18 +242,18 @@ export const MyPageScreen: React.FC<MyPageScreenProps> = ({
                   />
                 </div>
 
-                <div className="flex items-center justify-between text-[10.5px] font-medium text-[#5C6660]">
-                  <span>AI 판독(+0.2°C) · 퀴즈(+0.1°C) · 나눔완료(+0.5°C)</span>
-                  <span className="tabular-nums font-bold text-[#2D6A4F]">최고 99.9°C</span>
+                <div className="flex items-center justify-between gap-2 text-[10.5px] font-medium text-[#5C6660]">
+                  <span className="min-w-0 break-keep">AI 판독(+0.2°C) · 퀴즈(+0.1°C) · 나눔완료(+0.5°C)</span>
+                  <span className="tabular-nums font-bold text-[#2D6A4F] shrink-0 whitespace-nowrap">최고 99.9°C</span>
                 </div>
               </div>
             );
           })()}
 
           <div className="rounded-2xl bg-[#F4F8F6] border border-[#E3EDE8] p-3">
-            <div className="flex items-center justify-between text-[12px] mb-2">
-              <span className="font-bold text-[#0A6E4E]">이번 달 친환경 랭킹 상위 4% 달성 중!</span>
-              <span className="font-extrabold text-[#141A17] tabular-nums">LV.4 숲지기</span>
+            <div className="flex items-center justify-between gap-2 text-[12px] mb-2">
+              <span className="font-bold text-[#0A6E4E] min-w-0 break-keep">이번 달 친환경 랭킹 상위 4% 달성 중!</span>
+              <span className="font-extrabold text-[#141A17] tabular-nums shrink-0 whitespace-nowrap">LV.4 숲지기</span>
             </div>
             <div className="h-2 rounded-full bg-[#DCE6E0] overflow-hidden">
               <div className="h-full w-[82%] rounded-full bg-[#0A6E4E]" />
@@ -262,44 +262,44 @@ export const MyPageScreen: React.FC<MyPageScreenProps> = ({
         </section>
 
         {/* Dark Emerald Eco Report Card */}
-        <section className="rounded-3xl bg-[#054E37] text-white p-4 space-y-3 shadow-sm">
-          <div className="flex items-center justify-between">
-            <h2 className="text-[16px] font-extrabold">나의 에코 순환 리포트</h2>
-            <span className="px-3 py-1 rounded-full bg-white/15 text-[12.5px] font-extrabold tabular-nums">
+        <section className="rounded-3xl bg-[#054E37] text-white p-4 space-y-3 shadow-sm overflow-hidden">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-[16px] font-extrabold min-w-0 break-keep">나의 에코 순환 리포트</h2>
+            <span className="px-2.5 py-1 rounded-full bg-white/15 text-[12.5px] font-extrabold tabular-nums shrink-0 whitespace-nowrap">
               {profile.points.toLocaleString()}P
             </span>
           </div>
 
-          <div className="grid grid-cols-3 gap-2">
-            <div className="rounded-2xl bg-white/10 py-3 px-2 text-center">
-              <div className="text-[19px] font-extrabold tabular-nums leading-tight whitespace-nowrap">
+          <div className="grid grid-cols-3 gap-2 w-full">
+            <div className="rounded-2xl bg-white/10 min-w-0 overflow-hidden px-1.5 py-3 flex flex-col items-center justify-center text-center">
+              <div className="text-[15px] sm:text-base font-extrabold tabular-nums tracking-tight leading-tight whitespace-nowrap max-w-full truncate">
                 {profile.aiScans}회
               </div>
               <div className="text-[11px] text-white/80 mt-0.5 whitespace-nowrap">AI 판독</div>
             </div>
-            <div className="rounded-2xl bg-white/10 py-3 px-1.5 text-center">
-              <div className="text-[15.5px] font-extrabold tabular-nums leading-tight whitespace-nowrap">
-                {profile.shareCount}건 - {profile.savedKg.toFixed(1)}kg
+            <div className="rounded-2xl bg-white/10 min-w-0 overflow-hidden px-1.5 py-3 flex flex-col items-center justify-center text-center">
+              <div className="text-[15px] sm:text-base font-extrabold tabular-nums tracking-tight leading-tight whitespace-nowrap max-w-full truncate">
+                {profile.shareCount}건 · {Number(profile.savedKg.toFixed(1))}kg
               </div>
               <div className="text-[11px] text-white/80 mt-0.5 whitespace-nowrap">나눔·순환</div>
             </div>
-            <div className="rounded-2xl bg-white/10 py-3 px-2 text-center">
-              <div className="text-[19px] font-extrabold tabular-nums leading-tight whitespace-nowrap">
+            <div className="rounded-2xl bg-white/10 min-w-0 overflow-hidden px-1.5 py-3 flex flex-col items-center justify-center text-center">
+              <div className="text-[15px] sm:text-base font-extrabold tabular-nums tracking-tight leading-tight whitespace-nowrap max-w-full truncate">
                 {profile.fineSavedManwon}만 원
               </div>
               <div className="text-[11px] text-white/80 mt-0.5 whitespace-nowrap">과태료 방어</div>
             </div>
           </div>
 
-          <div className="rounded-xl bg-white/10 py-2.5 px-3 text-center text-[12.5px] font-bold">
+          <div className="rounded-xl bg-white/10 py-2.5 px-2.5 text-center text-[12.5px] font-bold break-keep overflow-hidden">
             🌲 소나무 {pineCount}그루를 심은 효과를 만들었어요!
           </div>
         </section>
 
         {/* Recent AI Camera Scan History */}
         <section>
-          <div className="flex items-center justify-between mb-2.5">
-            <h3 className="text-[15.5px] font-extrabold text-[#141A17]">
+          <div className="flex items-center justify-between gap-2 mb-2.5">
+            <h3 className="text-[15.5px] font-extrabold text-[#141A17] min-w-0 break-keep">
               최근 AI 카메라 스캔 기록
             </h3>
             <button
@@ -308,24 +308,24 @@ export const MyPageScreen: React.FC<MyPageScreenProps> = ({
                 onPruneExpiredScans();
                 setShowAllScansModal(true);
               }}
-              className="inline-flex items-center gap-0.5 text-[12.5px] font-bold text-[#0A6E4E] hover:text-[#085C41] cursor-pointer"
+              className="inline-flex items-center gap-0.5 text-[12.5px] font-bold text-[#0A6E4E] hover:text-[#085C41] shrink-0 whitespace-nowrap cursor-pointer"
             >
               <span>전체보기 ({validScanLogs.length})</span>
               <ChevronRight className="w-3.5 h-3.5" />
             </button>
           </div>
           {validScanLogs.length === 0 ? (
-            <div className="rounded-2xl bg-white border border-[#E5EBE7] py-6 px-4 text-center text-[12.5px] text-[#6B756F]">
+            <div className="rounded-2xl bg-white border border-[#E5EBE7] py-6 px-4 text-center text-[12.5px] text-[#6B756F] break-keep">
               최근 3일 이내 AI 카메라로 스캔한 기록이 없어요.
             </div>
           ) : (
-            <div className="grid grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-3 gap-2.5 w-full">
               {validScanLogs.slice(0, 3).map((scan) => (
                 <button
                   key={scan.id}
                   type="button"
                   onClick={() => onSelectScan(scan)}
-                  className="rounded-2xl bg-white border border-[#E5EBE7] overflow-hidden text-left hover:border-[#0A6E4E]/50 cursor-pointer"
+                  className="min-w-0 rounded-2xl bg-white border border-[#E5EBE7] overflow-hidden text-left hover:border-[#0A6E4E]/50 cursor-pointer"
                 >
                   <div className="h-[68px] bg-[#EEF2EF]">
                     <img
@@ -349,46 +349,46 @@ export const MyPageScreen: React.FC<MyPageScreenProps> = ({
           <button
             type="button"
             onClick={() => setShowMyPostsModal(true)}
-            className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#F7FAF8] cursor-pointer"
+            className="w-full px-4 py-3.5 flex items-center justify-between gap-2 text-left hover:bg-[#F7FAF8] cursor-pointer"
           >
-            <span className="text-[14px] font-semibold text-[#141A17]">
+            <span className="text-[14px] font-semibold text-[#141A17] min-w-0 break-keep">
               내 동네 나눔·판매 게시글 관리
             </span>
-            <ChevronRight className="w-4 h-4 text-[#747E78]" />
+            <ChevronRight className="w-4 h-4 text-[#747E78] shrink-0" />
           </button>
 
           <button
             type="button"
             onClick={() => onNavigate('favorites')}
-            className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#F7FAF8] cursor-pointer"
+            className="w-full px-4 py-3.5 flex items-center justify-between gap-2 text-left hover:bg-[#F7FAF8] cursor-pointer"
           >
-            <span className="text-[14px] font-semibold text-[#141A17]">관심(찜) 목록 모아보기</span>
-            <ChevronRight className="w-4 h-4 text-[#747E78]" />
+            <span className="text-[14px] font-semibold text-[#141A17] min-w-0 break-keep">관심(찜) 목록 모아보기</span>
+            <ChevronRight className="w-4 h-4 text-[#747E78] shrink-0" />
           </button>
 
           <button
             type="button"
             onClick={() => onNavigate('chat_list')}
-            className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#F7FAF8] cursor-pointer"
+            className="w-full px-4 py-3.5 flex items-center justify-between gap-2 text-left hover:bg-[#F7FAF8] cursor-pointer"
           >
-            <span className="text-[14px] font-semibold text-[#141A17]">1:1 이웃 나눔 채팅 내역</span>
-            <ChevronRight className="w-4 h-4 text-[#747E78]" />
+            <span className="text-[14px] font-semibold text-[#141A17] min-w-0 break-keep">1:1 이웃 나눔 채팅 내역</span>
+            <ChevronRight className="w-4 h-4 text-[#747E78] shrink-0" />
           </button>
 
           <button
             type="button"
             onClick={() => onNavigate('location')}
-            className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#F7FAF8] cursor-pointer"
+            className="w-full px-4 py-3.5 flex items-center justify-between gap-2 text-left hover:bg-[#F7FAF8] cursor-pointer"
           >
-            <span className="text-[14px] font-semibold text-[#141A17]">거주 지자체 변경</span>
-            <ChevronRight className="w-4 h-4 text-[#747E78]" />
+            <span className="text-[14px] font-semibold text-[#141A17] min-w-0 break-keep">거주 지자체 변경</span>
+            <ChevronRight className="w-4 h-4 text-[#747E78] shrink-0" />
           </button>
 
           <div className="px-4 py-3.5 flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <div className="text-[14px] font-semibold text-[#141A17]">새 동네 나눔글 알림</div>
+              <div className="text-[14px] font-semibold text-[#141A17] break-keep">새 동네 나눔글 알림</div>
               {!isNewListingAlertEnabled && (
-                <div className="text-[11px] text-[#6B756F] mt-0.5">
+                <div className="text-[11px] text-[#6B756F] mt-0.5 break-keep">
                   새 글 등록 시 상단 배지 및 알림이 울리지 않아요
                 </div>
               )}
@@ -411,13 +411,13 @@ export const MyPageScreen: React.FC<MyPageScreenProps> = ({
             </button>
           </div>
 
-          <div className="px-4 py-3.5 flex items-center justify-between">
-            <span className="text-[14px] font-semibold text-[#141A17]">수거일 리마인드 푸시 알림</span>
+          <div className="px-4 py-3.5 flex items-center justify-between gap-2">
+            <span className="text-[14px] font-semibold text-[#141A17] min-w-0 break-keep">수거일 리마인드 푸시 알림</span>
             <button
               type="button"
               onClick={onTogglePushReminder}
               aria-label="수거일 리마인드 푸시 알림 토글"
-              className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors cursor-pointer ${
+              className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
                 profile.pushReminder
                   ? 'bg-[#0A6E4E] text-white'
                   : 'bg-[#E5EBE7] text-transparent'
@@ -430,10 +430,10 @@ export const MyPageScreen: React.FC<MyPageScreenProps> = ({
           <button
             type="button"
             onClick={onLogout}
-            className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[#FEF2F2] cursor-pointer"
+            className="w-full px-4 py-3.5 flex items-center justify-between gap-2 text-left hover:bg-[#FEF2F2] cursor-pointer"
           >
-            <span className="text-[14px] font-bold text-[#C83E3B]">로그아웃</span>
-            <LogOut className="w-4 h-4 text-[#C83E3B]" />
+            <span className="text-[14px] font-bold text-[#C83E3B] min-w-0 break-keep">로그아웃</span>
+            <LogOut className="w-4 h-4 text-[#C83E3B] shrink-0" />
           </button>
         </section>
       </div>
@@ -621,13 +621,13 @@ export const MyPageScreen: React.FC<MyPageScreenProps> = ({
 
             <div>
               <label className="block text-[12.5px] font-bold text-[#141A17] mb-1.5">주거 형태</label>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-2 w-full">
                 {(['아파트 · 오피스텔', '빌라 · 단독 · 원룸'] as HousingType[]).map((ht) => (
                   <button
                     key={ht}
                     type="button"
                     onClick={() => setEditHousing(ht)}
-                    className={`h-11 rounded-xl border text-[12.5px] font-bold cursor-pointer ${
+                    className={`min-w-0 h-11 px-2 rounded-xl border text-[12px] sm:text-[12.5px] font-bold break-keep overflow-hidden cursor-pointer ${
                       editHousing === ht
                         ? 'bg-[#EAF7F1] border-[#0A6E4E] text-[#0A6E4E]'
                         : 'bg-white border-[#DCE3DF] text-[#5C6660]'

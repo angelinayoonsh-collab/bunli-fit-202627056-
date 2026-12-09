@@ -232,27 +232,27 @@ export const CalendarScreen: React.FC<CalendarScreenProps> = ({ profile, onNavig
         </div>
 
         {/* TODAY PICK Card */}
-        <div className="rounded-3xl bg-[#EAF7F1] border border-[#CFEADF] p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="px-3 py-1 rounded-full bg-[#0A6E4E] text-white text-[11px] font-extrabold tracking-wide">
+        <div className="rounded-3xl bg-[#EAF7F1] border border-[#CFEADF] p-4 space-y-3 overflow-hidden">
+          <div className="flex items-center justify-between gap-2">
+            <span className="px-3 py-1 rounded-full bg-[#0A6E4E] text-white text-[11px] font-extrabold tracking-wide shrink-0 whitespace-nowrap">
               TODAY PICK
             </span>
-            <span className="text-[13px] font-bold text-[#0A6E4E] tabular-nums">
+            <span className="text-[13px] font-bold text-[#0A6E4E] tabular-nums min-w-0 truncate">
               {viewMonth + 1}월 {selectedDay}일 ({weekdayNames[selectedDayOfWeek]})
             </span>
           </div>
 
-          <div>
-            <h3 className="text-[17px] font-extrabold text-[#141A17] leading-snug mb-1">
+          <div className="min-w-0">
+            <h3 className="text-[17px] font-extrabold text-[#141A17] leading-snug mb-1 break-keep">
               오늘 밤 배출 품목: {selectedRule.title}
             </h3>
-            <p className="text-[12.5px] text-[#3B443F] leading-relaxed">{selectedRule.desc}</p>
+            <p className="text-[12.5px] text-[#3B443F] leading-relaxed break-keep">{selectedRule.desc}</p>
           </div>
 
           <button
             type="button"
             onClick={() => onNavigate('camera')}
-            className="w-full h-11 rounded-xl bg-[#0A6E4E] hover:bg-[#085C41] text-white font-bold text-[13.5px] cursor-pointer"
+            className="w-full h-11 px-3 rounded-xl bg-[#0A6E4E] hover:bg-[#085C41] text-white font-bold text-[13.5px] cursor-pointer truncate"
           >
             📷 이 품목 AI로 분리배출 방법 확인하기
           </button>
@@ -281,9 +281,13 @@ export const MapScreen: React.FC<MapScreenProps> = ({
   const [currentZoom, setCurrentZoom] = useState(16);
   const [zoomBounds, setZoomBounds] = useState({ min: 3, max: 19 });
 
+  const safeLat = Number.isFinite(profile.lat) ? profile.lat : 37.4508;
+  const safeLon = Number.isFinite(profile.lon) ? profile.lon : 126.6525;
+  const safeDong = profile.dong?.trim() || '인천 미추홀구 용현동';
+
   const bins = useMemo(
-    () => buildBinsForLocation(profile.dong, profile.lat, profile.lon),
-    [profile.dong, profile.lat, profile.lon],
+    () => buildBinsForLocation(safeDong, safeLat, safeLon),
+    [safeDong, safeLat, safeLon],
   );
 
   const filteredBins = useMemo(() => {
@@ -310,7 +314,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
     if (!mapContainerRef.current) return;
 
     const map = L.map(mapContainerRef.current, {
-      center: [profile.lat, profile.lon],
+      center: [safeLat, safeLon],
       zoom: 16,
       minZoom: 3,
       maxZoom: 19,
@@ -354,7 +358,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
       map.remove();
       mapInstanceRef.current = null;
     };
-  }, [profile.lat, profile.lon]);
+  }, [safeLat, safeLon]);
 
   // Toggle Street vs Esri World Imagery Satellite Tiles
   useEffect(() => {
@@ -486,7 +490,7 @@ export const MapScreen: React.FC<MapScreenProps> = ({
             </div>
             <button
               type="button"
-              onClick={() => mapInstanceRef.current?.setView([profile.lat, profile.lon], 16)}
+              onClick={() => mapInstanceRef.current?.setView([safeLat, safeLon], 16)}
               aria-label="내 위치로 이동"
               className="mt-2 w-10 h-10 rounded-full bg-white/95 backdrop-blur-sm shadow-md border border-gray-200 flex items-center justify-center text-[#0A6E4E] cursor-pointer hover:bg-gray-50 active:bg-gray-100 transition-colors"
             >
@@ -642,15 +646,15 @@ export const FinesScreen: React.FC<FinesScreenProps> = ({ profile, onNavigate })
 
       <div className="flex-1 overflow-y-auto no-scrollbar p-4 space-y-3 pb-[86px]">
         {/* Top Red Warning Header Card */}
-        <div className="rounded-3xl bg-[#FDF2F2] border border-[#F5C6C4] p-4">
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-[#F5C6C4] text-[#C83E3B] text-[11.5px] font-bold mb-2.5">
-            <Video className="w-3.5 h-3.5" />
-            <span>{profile.gu} 우리 동네 기준 · 24시간 CCTV 단속 중</span>
+        <div className="rounded-3xl bg-[#FDF2F2] border border-[#F5C6C4] p-4 overflow-hidden">
+          <div className="inline-flex max-w-full items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-[#F5C6C4] text-[#C83E3B] text-[11.5px] font-bold mb-2.5">
+            <Video className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{profile.gu} 우리 동네 기준 · 24시간 CCTV 단속 중</span>
           </div>
-          <h2 className="text-[20px] font-extrabold text-[#B3312E] mb-1">
+          <h2 className="text-[20px] font-extrabold text-[#B3312E] mb-1 break-keep">
             우리 동네 과태료 부과 기준
           </h2>
-          <p className="text-[12.5px] text-[#3B443F] leading-relaxed">
+          <p className="text-[12.5px] text-[#3B443F] leading-relaxed break-keep">
             헷갈리는 배출 규정을 미리 확인하고 과태료 걱정 없이 정확하게 배출하세요.
           </p>
         </div>

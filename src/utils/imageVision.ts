@@ -5,9 +5,9 @@ export interface CompressedImageResult {
   fileName?: string;
 }
 
-const MAX_DIMENSION = 256;
-const JPEG_QUALITY = 0.55;
-const MAX_TARGET_BASE64_LEN = 34000; // ~25KB binary JPEG ceiling
+const MAX_DIMENSION = 512;
+const JPEG_QUALITY = 0.75;
+const MAX_TARGET_BASE64_LEN = 120000; // ~90KB binary JPEG ceiling for crisp 512px detail
 
 export function extractBase64Data(dataUrlOrBase64: string): string {
   if (!dataUrlOrBase64) return '';
@@ -18,7 +18,7 @@ export function extractBase64Data(dataUrlOrBase64: string): string {
   return (stripped.includes(',') ? stripped.split(',')[1] || '' : stripped).trim();
 }
 
-export function compressSourceToJpeg256(
+export function compressSourceToJpeg512(
   source: HTMLVideoElement | HTMLImageElement | HTMLCanvasElement | ImageBitmap,
   sourceWidth: number,
   sourceHeight: number,
@@ -58,9 +58,9 @@ export function compressSourceToJpeg256(
   let dataUrl = canvas.toDataURL('image/jpeg', JPEG_QUALITY);
   let base64Data = extractBase64Data(dataUrl);
 
-  // Enforce ultra-light <=25KB payload ceiling on high-detail smartphone photos
+  // Softly step down quality only if an unusually dense photo exceeds ~90KB
   if (base64Data.length > MAX_TARGET_BASE64_LEN) {
-    const tighterDataUrl = canvas.toDataURL('image/jpeg', 0.42);
+    const tighterDataUrl = canvas.toDataURL('image/jpeg', 0.62);
     const tighterBase64 = extractBase64Data(tighterDataUrl);
     if (tighterDataUrl.startsWith('data:image/jpeg') && tighterBase64.length >= 20) {
       dataUrl = tighterDataUrl;
@@ -110,7 +110,7 @@ function loadAndCompressViaImageSrc(
     const img = new Image();
     img.onload = () => {
       try {
-        const result = compressSourceToJpeg256(
+        const result = compressSourceToJpeg512(
           img,
           img.naturalWidth || img.width || MAX_DIMENSION,
           img.naturalHeight || img.height || MAX_DIMENSION,
@@ -127,7 +127,7 @@ function loadAndCompressViaImageSrc(
   });
 }
 
-export async function compressImageFileToJpeg256(file: File): Promise<CompressedImageResult> {
+export async function compressImageFileToJpeg512(file: File): Promise<CompressedImageResult> {
   // 1) Prefer createImageBitmap for iOS Safari / Android Chrome EXIF orientation & high-res downsampling
   if (typeof createImageBitmap === 'function') {
     let bitmap: ImageBitmap | null = null;
@@ -138,7 +138,7 @@ export async function compressImageFileToJpeg256(file: File): Promise<Compressed
         bitmap = await createImageBitmap(file);
       }
       if (bitmap && bitmap.width > 0 && bitmap.height > 0) {
-        return compressSourceToJpeg256(
+        return compressSourceToJpeg512(
           bitmap,
           bitmap.width,
           bitmap.height,
@@ -155,7 +155,7 @@ export async function compressImageFileToJpeg256(file: File): Promise<Compressed
     }
   }
 
-  // 2) ObjectURL + Image onload -> Canvas 256px JPEG
+  // 2) ObjectURL + Image onload -> Canvas 512px JPEG
   const objectUrl = URL.createObjectURL(file);
   try {
     return await loadAndCompressViaImageSrc(objectUrl, file.name);
@@ -165,7 +165,7 @@ export async function compressImageFileToJpeg256(file: File): Promise<Compressed
     URL.revokeObjectURL(objectUrl);
   }
 
-  // 3) FileReader DataURL -> Image onload -> Canvas 256px JPEG (or raw DataURL fallback)
+  // 3) FileReader DataURL -> Image onload -> Canvas 512px JPEG (or raw DataURL fallback)
   const rawPayload = await readFileAsDataUrlPayload(file);
   try {
     return await loadAndCompressViaImageSrc(rawPayload.dataUrl, file.name);
@@ -174,11 +174,11 @@ export async function compressImageFileToJpeg256(file: File): Promise<Compressed
   }
 }
 
-export async function normalizeImageInputToJpeg256(
+export async function normalizeImageInputToJpeg512(
   input: File | string | CompressedImageResult,
 ): Promise<CompressedImageResult> {
   if (input instanceof File) {
-    return compressImageFileToJpeg256(input);
+    return compressImageFileToJpeg512(input);
   }
 
   if (typeof input === 'string') {
@@ -227,11 +227,14 @@ export async function normalizeImageInputToJpeg256(
 }
 
 // Compatibility aliases
-export const compressSourceToJpeg320 = compressSourceToJpeg256;
-export const compressImageFileToJpeg320 = compressImageFileToJpeg256;
-export const compressSourceToJpeg1024 = compressSourceToJpeg256;
-export const compressImageFileToJpeg1024 = compressImageFileToJpeg256;
-export const compressSourceToJpeg640 = compressSourceToJpeg256;
-export const compressImageFileToJpeg640 = compressImageFileToJpeg256;
-export const compressSourceToJpeg768 = compressSourceToJpeg256;
-export const compressImageFileToJpeg768 = compressImageFileToJpeg256;
+export const compressSourceToJpeg256 = compressSourceToJpeg512;
+export const compressImageFileToJpeg256 = compressImageFileToJpeg512;
+export const normalizeImageInputToJpeg256 = normalizeImageInputToJpeg512;
+export const compressSourceToJpeg320 = compressSourceToJpeg512;
+export const compressImageFileToJpeg320 = compressImageFileToJpeg512;
+export const compressSourceToJpeg1024 = compressSourceToJpeg512;
+export const compressImageFileToJpeg1024 = compressImageFileToJpeg512;
+export const compressSourceToJpeg640 = compressSourceToJpeg512;
+export const compressImageFileToJpeg640 = compressImageFileToJpeg512;
+export const compressSourceToJpeg768 = compressSourceToJpeg512;
+export const compressImageFileToJpeg768 = compressImageFileToJpeg512;

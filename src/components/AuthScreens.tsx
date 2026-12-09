@@ -59,7 +59,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onLogin, onDemoStart, 
   };
 
   return (
-    <div className="flex-1 overflow-y-auto no-scrollbar bg-white px-5 pt-6 pb-8 flex flex-col justify-between">
+    <div className="flex-1 h-full min-h-0 overflow-y-auto no-scrollbar bg-white px-5 pt-6 pb-[max(2rem,env(safe-area-inset-bottom))] flex flex-col justify-between">
       <div>
         {/* Brand Top Row */}
         <div className="flex items-center justify-between mb-5">
@@ -264,7 +264,7 @@ export const SignupScreen: React.FC<SignupScreenProps> = ({ onBack, onCompleteSi
   };
 
   return (
-    <div className="flex-1 flex flex-col bg-white overflow-y-auto no-scrollbar">
+    <div className="flex-1 h-full min-h-0 flex flex-col bg-white overflow-y-auto no-scrollbar pb-[max(1.5rem,env(safe-area-inset-bottom))]">
       {/* Header */}
       <header className="h-[54px] px-4 flex items-center justify-between border-b border-[#EEF2EF] shrink-0">
         <button
@@ -937,7 +937,7 @@ export const LocationSettingScreen: React.FC<LocationSettingScreenProps> = ({
           void handlePositionSuccess(pos);
         },
         (err) => {
-          // Retry once with relaxed accuracy when signal is weak or timed out (code 2 or 3)
+          // Retry once with relaxed accuracy within 3s when signal is weak or timed out (code 2 or 3)
           if (err.code === 2 || err.code === 3) {
             navigator.geolocation.getCurrentPosition(
               (retryPos) => {
@@ -946,13 +946,13 @@ export const LocationSettingScreen: React.FC<LocationSettingScreenProps> = ({
               (retryErr) => {
                 handleGeolocationError(retryErr, isSilent);
               },
-              { enableHighAccuracy: false, timeout: 8000, maximumAge: 0 },
+              { enableHighAccuracy: false, timeout: 3000, maximumAge: 60000 },
             );
             return;
           }
           handleGeolocationError(err, isSilent);
         },
-        { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 },
+        { enableHighAccuracy: true, timeout: 3000, maximumAge: 60000 },
       );
     },
     [handleGeolocationError, handlePositionSuccess, onToast],

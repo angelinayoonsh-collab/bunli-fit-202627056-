@@ -19,11 +19,10 @@ import {
   Plus,
   ZoomIn,
   ExternalLink,
-  Search,
 } from 'lucide-react';
 import { MaterialCategory, ScanResult, ScreenId, UserProfile } from '../types';
 import { VISUAL_ASSETS } from '../data/mockVisuals';
-import { compressSourceToJpeg256 } from '../utils/imageVision';
+import { compressSourceToJpeg512 } from '../utils/imageVision';
 
 export interface ImageAnalysisPayload {
   dataUrl: string;
@@ -286,170 +285,6 @@ export const HumanSubjectBlockedModal: React.FC<HumanSubjectBlockedModalProps> =
   );
 };
 
-interface VisionFallbackSearchModalProps {
-  previewUrl: string;
-  district: string;
-  failureHint?: string;
-  onSubmitManualItem: (itemName: string, previewUrl: string) => void;
-  onRetake: () => void;
-  onClose: () => void;
-}
-
-const FALLBACK_QUICK_CHIPS = [
-  '투명 생수 페트병',
-  '플라스틱 배달용기',
-  '택배 종이박스',
-  '보조배터리·소형가전',
-  '알루미늄 캔',
-  '유리병',
-] as const;
-
-export const VisionFallbackSearchModal: React.FC<VisionFallbackSearchModalProps> = ({
-  previewUrl,
-  district,
-  failureHint,
-  onSubmitManualItem,
-  onRetake,
-  onClose,
-}) => {
-  const [query, setQuery] = useState('');
-  const trimmedQuery = query.trim();
-
-  const naverUrl = trimmedQuery
-    ? `https://search.naver.com/search.naver?query=${encodeURIComponent(`${trimmedQuery} 분리배출 버리는 법`)}`
-    : 'https://m.search.naver.com/search.naver?query=%EB%84%A4%EC%9D%B4%EB%B2%84+%EC%8A%A4%EB%A7%88%ED%8A%B8%EB%A0%8C%EC%A6%88';
-
-  const googleLensUrl = trimmedQuery
-    ? `https://www.google.com/search?tbm=isch&q=${encodeURIComponent(`${trimmedQuery} 분리수거`)}`
-    : 'https://lens.google.com/';
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!trimmedQuery) return;
-    onSubmitManualItem(trimmedQuery, previewUrl);
-  };
-
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="vision-fallback-title"
-      className="absolute inset-0 z-[9995] bg-black/65 backdrop-blur-sm flex items-center justify-center p-4"
-    >
-      <div className="w-full max-w-[348px] max-h-[92%] overflow-y-auto no-scrollbar rounded-3xl bg-white p-5 shadow-2xl border border-[#E5EBE7] space-y-3.5 relative text-[#141A17]">
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="검색 창 닫기"
-          className="absolute top-3.5 right-3.5 w-8 h-8 rounded-full bg-[#F2F5F3] hover:bg-[#E5EBE7] text-[#5C6660] flex items-center justify-center cursor-pointer"
-        >
-          <X className="w-4 h-4" />
-        </button>
-
-        <div className="flex flex-col items-center text-center pt-1">
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#EAF7F1] border border-[#CBEBD8] text-[#0A6E4E] text-[11.5px] font-extrabold mb-2.5">
-            <Search className="w-3.5 h-3.5" />
-            직접 입력 · 외부 렌즈 찾기
-          </span>
-
-          {previewUrl && (
-            <div className="w-20 h-20 rounded-2xl overflow-hidden border border-[#DCE3DF] mb-2.5 shadow-xs bg-[#F7F9F8]">
-              <img
-                src={previewUrl}
-                alt="촬영한 사물 미리보기"
-                className="w-full h-full object-cover"
-              />
-            </div>
-          )}
-
-          <h3
-            id="vision-fallback-title"
-            className="text-[17.5px] font-extrabold text-[#141A17] leading-snug mb-1"
-          >
-            물건 이름을 직접 알려주세요
-          </h3>
-          <p className="text-[12px] text-[#5C6660] leading-relaxed break-keep">
-            {failureHint
-              ? `${failureHint} · `
-              : '사진 자동 인식이 잠시 지연되고 있어요. '}
-            이름을 입력하시면{' '}
-            <strong className="text-[#0A6E4E]">{district}</strong> 기준 분리배출 방법을 바로 찾아드릴게요.
-          </p>
-        </div>
-
-        <form onSubmit={handleSubmit} className="space-y-2">
-          <div className="flex items-center gap-2">
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="예: 투명 페트병, 택배박스, 보조배터리"
-              className="flex-1 min-w-0 h-11 px-3.5 rounded-xl border border-[#DCE3DF] bg-[#F7F9F8] focus:bg-white focus:border-[#0A6E4E] focus:outline-none text-[13px] font-semibold text-[#141A17] placeholder:text-[#8E9892]"
-            />
-            <button
-              type="submit"
-              disabled={!trimmedQuery}
-              className="h-11 px-4 rounded-xl bg-[#0A6E4E] hover:bg-[#085C41] disabled:bg-[#B4C4BC] text-white font-extrabold text-[13px] shrink-0 cursor-pointer transition-colors"
-            >
-              찾기
-            </button>
-          </div>
-        </form>
-
-        <div className="flex flex-wrap gap-1.5">
-          {FALLBACK_QUICK_CHIPS.map((chip) => (
-            <button
-              key={chip}
-              type="button"
-              onClick={() => onSubmitManualItem(chip, previewUrl)}
-              className="px-2.5 py-1.5 rounded-xl bg-[#F4F7F5] hover:bg-[#EAF7F1] border border-[#DCE3DF] hover:border-[#0A6E4E] text-[11.5px] font-bold text-[#2D3832] hover:text-[#0A6E4E] cursor-pointer transition-colors"
-            >
-              {chip}
-            </button>
-          ))}
-        </div>
-
-        <div className="pt-1 border-t border-[#EDF1EE] space-y-2">
-          <p className="text-[11px] font-bold text-[#6B756F]">
-            외부 이미지·포털 검색으로 바로 확인하기
-          </p>
-          <a
-            href={naverUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#CBEBD8] bg-[#F1FBF5] hover:bg-[#E4F7EC] text-[#047857] font-bold text-[12.5px] flex items-center justify-between gap-2 transition-colors"
-          >
-            <span className="truncate">
-              🟢 {trimmedQuery ? `네이버에서 '${trimmedQuery}' 검색` : '네이버 스마트렌즈 · 검색 열기'}
-            </span>
-            <ExternalLink className="w-4 h-4 shrink-0 opacity-80" />
-          </a>
-          <a
-            href={googleLensUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#DBEAFE] bg-[#EFF6FF] hover:bg-[#E0EEFF] text-[#1D4ED8] font-bold text-[12.5px] flex items-center justify-between gap-2 transition-colors"
-          >
-            <span className="truncate">
-              🔍 {trimmedQuery ? `구글에서 '${trimmedQuery}' 찾기` : '구글 렌즈 · 이미지 검색 열기'}
-            </span>
-            <ExternalLink className="w-4 h-4 shrink-0 opacity-80" />
-          </a>
-        </div>
-
-        <button
-          type="button"
-          onClick={onRetake}
-          className="w-full h-10 rounded-xl border border-[#DCE3DF] bg-white hover:bg-[#F7F9F8] text-[#3E4943] font-bold text-[12.5px] flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-        >
-          <Camera className="w-4 h-4" />
-          <span>다른 사진 다시 촬영하기</span>
-        </button>
-      </div>
-    </div>
-  );
-};
-
 type QuickMaterialKey =
   | 'pet'
   | 'plastic'
@@ -513,7 +348,7 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
       }
       try {
         stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'environment' },
+          video: { facingMode: { ideal: 'environment' } },
           audio: false,
         });
         if (!active) {
@@ -612,7 +447,7 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
       video.videoHeight > 0
     ) {
       try {
-        const compressed = compressSourceToJpeg256(
+        const compressed = compressSourceToJpeg512(
           video,
           video.videoWidth,
           video.videoHeight,
@@ -861,6 +696,7 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
       {/* Live Camera Video Background (zoomed smoothly with cssZoomScale) */}
       <video
         ref={videoRef}
+        autoPlay
         playsInline
         muted
         style={{
@@ -1097,10 +933,10 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
 
             {qStep === 1 && (
               <div>
-                <h3 className="text-[17px] font-extrabold mb-3">
+                <h3 className="text-[17px] font-extrabold mb-3 break-keep">
                   1단계. 버리려는 물건의 주된 재질이 무엇인가요?
                 </h3>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-2 w-full">
                   {[
                     { id: 'pet', label: '💧 투명 생수 페트병' },
                     { id: 'plastic', label: '🍱 플라스틱·배달용기' },
@@ -1118,7 +954,7 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
                         setQMaterial(opt.id as QuickMaterialKey);
                         setQStep(2);
                       }}
-                      className="h-11 px-3 rounded-2xl border border-[#DCE3DF] bg-[#F7F9F8] hover:border-[#0A6E4E] hover:bg-[#EAF7F1] font-bold text-[12.5px] text-left cursor-pointer transition-colors"
+                      className="min-w-0 h-11 px-2.5 rounded-2xl border border-[#DCE3DF] bg-[#F7F9F8] hover:border-[#0A6E4E] hover:bg-[#EAF7F1] font-bold text-[12px] sm:text-[12.5px] text-left truncate cursor-pointer transition-colors"
                     >
                       {opt.label}
                     </button>
@@ -1129,17 +965,17 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
 
             {qStep === 2 && (
               <div>
-                <h3 className="text-[17px] font-extrabold mb-3">
+                <h3 className="text-[17px] font-extrabold mb-3 break-keep">
                   2단계. 음식물이나 기름·라벨 없이 깨끗한 상태인가요?
                 </h3>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-2 gap-3 w-full">
                   <button
                     type="button"
                     onClick={() => {
                       setQClean(true);
                       setQStep(3);
                     }}
-                    className="h-14 rounded-2xl border-2 border-[#0A6E4E] bg-[#EAF7F1] text-[#0A6E4E] font-extrabold text-[15px] cursor-pointer"
+                    className="min-w-0 h-14 px-2 rounded-2xl border-2 border-[#0A6E4E] bg-[#EAF7F1] text-[#0A6E4E] font-extrabold text-[14px] sm:text-[15px] break-keep cursor-pointer"
                   >
                     ⭕ 네, 깨끗해요
                   </button>
@@ -1149,7 +985,7 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
                       setQClean(false);
                       setQStep(3);
                     }}
-                    className="h-14 rounded-2xl border border-[#DCE3DF] bg-[#F7F9F8] text-[#141A17] font-extrabold text-[15px] cursor-pointer"
+                    className="min-w-0 h-14 px-2 rounded-2xl border border-[#DCE3DF] bg-[#F7F9F8] text-[#141A17] font-extrabold text-[14px] sm:text-[15px] break-keep cursor-pointer"
                   >
                     ❌ 이물질이 있어요
                   </button>
@@ -1159,21 +995,21 @@ export const LiveCameraScreen: React.FC<LiveCameraScreenProps> = ({
 
             {qStep === 3 && (
               <div>
-                <h3 className="text-[17px] font-extrabold mb-3">
+                <h3 className="text-[17px] font-extrabold mb-3 break-keep">
                   3단계. 이웃이 다시 쓸 수 있을 만큼 상태가 괜찮은가요?
                 </h3>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-2 gap-3 w-full">
                   <button
                     type="button"
                     onClick={() => finishQuickQuestions(true)}
-                    className="h-14 rounded-2xl border-2 border-[#0A6E4E] bg-[#EAF7F1] text-[#0A6E4E] font-extrabold text-[14.5px] cursor-pointer"
+                    className="min-w-0 h-14 px-2 rounded-2xl border-2 border-[#0A6E4E] bg-[#EAF7F1] text-[#0A6E4E] font-extrabold text-[13.5px] sm:text-[14.5px] break-keep cursor-pointer"
                   >
                     ⭕ 나눔도 가능해요
                   </button>
                   <button
                     type="button"
                     onClick={() => finishQuickQuestions(false)}
-                    className="h-14 rounded-2xl border border-[#DCE3DF] bg-[#F7F9F8] text-[#141A17] font-extrabold text-[14.5px] cursor-pointer"
+                    className="min-w-0 h-14 px-2 rounded-2xl border border-[#DCE3DF] bg-[#F7F9F8] text-[#141A17] font-extrabold text-[13.5px] sm:text-[14.5px] break-keep cursor-pointer"
                   >
                     ❌ 버려야 해요
                   </button>
@@ -1215,6 +1051,7 @@ export const DisposalDetailScreen: React.FC<DisposalDetailScreenProps> = ({
 
   const completedCount = checkedSteps.filter(Boolean).length;
   const identifiedObject = scanResult.step1_identifiedObject || scanResult.item_name;
+  const visualObservation = scanResult.visualObservation || scanResult.visualReason;
   const primaryCategory =
     scanResult.step3_disposalCategory ||
     scanResult.materialCategory ||
@@ -1224,6 +1061,8 @@ export const DisposalDetailScreen: React.FC<DisposalDetailScreenProps> = ({
     scanResult.step2_materialComposition ||
     scanResult.subMaterialDetail ||
     scanResult.disposal_type;
+  const disposalGuideText =
+    scanResult.disposalGuide || (scanResult.steps.length > 0 ? scanResult.steps.join(' ') : '');
   const isRecyclable =
     typeof scanResult.isRecyclable === 'boolean'
       ? scanResult.isRecyclable
@@ -1335,45 +1174,73 @@ export const DisposalDetailScreen: React.FC<DisposalDetailScreenProps> = ({
           </div>
         </div>
 
-        {/* 1단계 사물 식별(objectName + visualReason) + [분류] + [소재] Card */}
+        {/* 1단계 · AI 사물 식별 완료 -> 2단계 · 분리배출 판정 Card */}
         <div className="rounded-2xl bg-white border border-[#E5EBE7] p-4">
-          <div className="text-[11.5px] font-bold text-[#0A6E4E] mb-1">
-            AI가 인식한 사물
-          </div>
-          <h2 className="text-[24px] font-extrabold text-[#141A17] leading-snug mb-1.5">
-            {identifiedObject}
-          </h2>
-          {scanResult.visualReason && (
-            <p className="text-[13px] font-medium text-[#3E4943] leading-relaxed mb-3 bg-[#F7F9F8] border border-[#E5EBE7] rounded-xl px-3 py-2">
-              {scanResult.visualReason}
-            </p>
-          )}
-
-          <div className="flex items-center gap-1.5 flex-wrap mb-2.5">
-            <span className={`px-2.5 py-1 rounded-full text-[12px] font-extrabold ${categoryBadgeStyle}`}>
-              분류: {primaryCategory}
-            </span>
-            <span
-              className={`px-2.5 py-1 rounded-full text-[11.5px] font-bold ${
-                isRecyclable
-                  ? 'bg-[#EAF7F1] text-[#0A6E4E]'
-                  : 'bg-[#FFF7ED] text-[#C2410C] border border-[#FED7AA]'
-              }`}
-            >
-              {isRecyclable ? '♻️ 분리·전용 배출' : '🗑️ 종량제 폐기'}
-            </span>
+          {/* 1단계: 사물 식별 */}
+          <div>
+            <div className="inline-flex items-center gap-1.5 text-[11.5px] font-extrabold text-[#0A6E4E] mb-1">
+              <span className="px-2 py-0.5 rounded-full bg-[#EAF7F1] border border-[#CFEADF]">
+                1단계 · AI 사물 식별 완료
+              </span>
+            </div>
+            <h2 className="text-[22px] sm:text-[24px] font-extrabold text-[#141A17] leading-snug mb-2 break-keep">
+              {identifiedObject}
+            </h2>
+            {visualObservation && (
+              <div className="bg-[#F7F9F8] border border-[#E5EBE7] rounded-xl px-3 py-2.5">
+                <div className="text-[10.5px] font-bold text-[#6B756F] mb-0.5">
+                  AI가 관찰한 사물 특징
+                </div>
+                <p className="text-[13px] font-medium text-[#3E4943] leading-relaxed break-keep">
+                  {visualObservation}
+                </p>
+              </div>
+            )}
           </div>
 
-          <div className="rounded-xl bg-[#F7F9F8] border border-[#E5EBE7] px-3 py-2.5 mb-2.5">
-            <div className="text-[11px] font-bold text-[#6B756F] mb-0.5">소재 · 재질 분석</div>
-            <p className="text-[13px] font-bold text-[#141A17] leading-snug">
-              소재: {materialComposition}
-            </p>
-          </div>
+          <div className="border-t border-[#E5EBE7] my-3.5" />
 
-          <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#EAF7F1] text-[#0A6E4E] text-[12px] font-bold">
-            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-            <span>배출 기준: {scanResult.disposal_type}</span>
+          {/* 2단계: 분리배출 판정 */}
+          <div className="space-y-2.5">
+            <div className="text-[11.5px] font-extrabold text-[#141A17]">
+              2단계 · 분리배출 판정
+            </div>
+
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className={`px-2.5 py-1 rounded-full text-[12px] font-extrabold ${categoryBadgeStyle}`}>
+                분류: {primaryCategory}
+              </span>
+              <span
+                className={`px-2.5 py-1 rounded-full text-[11.5px] font-bold ${
+                  isRecyclable
+                    ? 'bg-[#EAF7F1] text-[#0A6E4E]'
+                    : 'bg-[#FFF7ED] text-[#C2410C] border border-[#FED7AA]'
+                }`}
+              >
+                {isRecyclable ? '♻️ 분리·전용 배출' : '🗑️ 종량제 폐기'}
+              </span>
+            </div>
+
+            <div className="rounded-xl bg-[#F7F9F8] border border-[#E5EBE7] px-3 py-2.5">
+              <div className="text-[11px] font-bold text-[#6B756F] mb-0.5">소재 · 재질 분석</div>
+              <p className="text-[13px] font-bold text-[#141A17] leading-snug break-keep">
+                소재: {materialComposition}
+              </p>
+            </div>
+
+            {disposalGuideText && (
+              <div className="rounded-xl bg-[#F2FAF6] border border-[#CFEADF] px-3 py-2.5">
+                <div className="text-[11px] font-bold text-[#0A6E4E] mb-0.5">핵심 버리는 순서</div>
+                <p className="text-[13px] font-bold text-[#141A17] leading-relaxed break-keep">
+                  {disposalGuideText}
+                </p>
+              </div>
+            )}
+
+            <div className="inline-flex max-w-full items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#EAF7F1] text-[#0A6E4E] text-[12px] font-bold">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">배출 기준: {scanResult.disposal_type}</span>
+            </div>
           </div>
         </div>
 
@@ -1521,18 +1388,18 @@ export const DisposalDetailScreen: React.FC<DisposalDetailScreenProps> = ({
       </div>
 
       {/* Bottom Sticky Actions */}
-      <div className="bg-white border-t border-[#E5EBE7] px-4 py-3 grid grid-cols-2 gap-2.5 shrink-0">
+      <div className="bg-white border-t border-[#E5EBE7] px-4 py-3 grid grid-cols-2 gap-2.5 shrink-0 w-full">
         <button
           type="button"
           onClick={() => onNavigate('map')}
-          className="h-11 rounded-xl border border-[#DCE3DF] bg-white hover:bg-[#F7F9F8] text-[#141A17] font-bold text-[13.5px] cursor-pointer"
+          className="min-w-0 h-11 px-2 rounded-xl border border-[#DCE3DF] bg-white hover:bg-[#F7F9F8] text-[#141A17] font-bold text-[13px] sm:text-[13.5px] truncate cursor-pointer"
         >
           🗺️ 수거함 지도
         </button>
         <button
           type="button"
           onClick={onRetake}
-          className="h-11 rounded-xl bg-[#065C41] hover:bg-[#044B34] text-white font-bold text-[13.5px] cursor-pointer"
+          className="min-w-0 h-11 px-2 rounded-xl bg-[#065C41] hover:bg-[#044B34] text-white font-bold text-[13px] sm:text-[13.5px] truncate cursor-pointer"
         >
           📷 다른 물건 계속 찍기
         </button>

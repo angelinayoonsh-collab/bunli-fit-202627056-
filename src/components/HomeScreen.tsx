@@ -219,27 +219,27 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           className="w-full rounded-2xl bg-[#FEF2F2] border border-[#FADBD9] px-3.5 py-3 flex items-center gap-2.5 text-left hover:bg-[#FDE8E7] transition-colors cursor-pointer"
         >
           <AlertTriangle className="w-5 h-5 text-[#C83E3B] shrink-0" />
-          <span className="text-[12.5px] font-bold text-[#B3312E] leading-snug">
+          <span className="min-w-0 text-[12.5px] font-bold text-[#B3312E] leading-snug break-keep">
             종량제 봉투에 음식물·재활용 혼합 배출 시 1차 과태료 10만 원! 기준 확인하기 &gt;
           </span>
         </button>
 
         {/* Live Listings Horizontal Section */}
         <section>
-          <div className="flex items-center justify-between mb-2.5">
-            <h3 className="text-[15.5px] font-extrabold text-[#141A17] truncate">
+          <div className="flex items-center justify-between gap-2 mb-2.5">
+            <h3 className="text-[15.5px] font-extrabold text-[#141A17] min-w-0 truncate">
               버리기 아까운 우리 동네 무료나눔 · 알뜰순환
             </h3>
             <button
               type="button"
               onClick={() => onNavigate('market')}
-              className="text-[12.5px] font-bold text-[#0A6E4E] whitespace-nowrap shrink-0 cursor-pointer hover:underline ml-2"
+              className="text-[12.5px] font-bold text-[#0A6E4E] whitespace-nowrap shrink-0 cursor-pointer hover:underline ml-1"
             >
               전체보기 &gt;
             </button>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-3 w-full">
             {listings.slice(0, 4).map((item) => {
               const isCompleted =
                 Boolean(item.isCompleted) || completedListingIds.includes(item.id);
@@ -248,7 +248,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => onSelectListing(item)}
-                  className="rounded-2xl border border-[#E5EBE7] bg-[#F8FAF9] overflow-hidden text-left hover:border-[#0A6E4E]/50 transition-colors cursor-pointer flex flex-col"
+                  className="min-w-0 rounded-2xl border border-[#E5EBE7] bg-[#F8FAF9] overflow-hidden text-left hover:border-[#0A6E4E]/50 transition-colors cursor-pointer flex flex-col"
                 >
                   <div className="h-[110px] w-full bg-[#EFF3F1] overflow-hidden">
                     <ListingThumbnail
@@ -259,8 +259,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       variant="home"
                     />
                   </div>
-                  <div className="p-2.5">
-                    <div className="flex items-center gap-1 flex-wrap mb-0.5">
+                  <div className="p-2.5 min-w-0 w-full">
+                    <div className="flex items-center gap-1 flex-wrap mb-0.5 min-w-0">
                       {isCompleted && (
                         <span className="px-1.5 py-0.5 rounded-full bg-red-50 text-red-600 border border-red-200 text-[10px] font-bold whitespace-nowrap">
                           {item.category === '알뜰판매'
@@ -275,7 +275,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                           구함 · 요청중
                         </span>
                       ) : (
-                        <span className="text-[12px] font-extrabold text-[#0A6E4E] tabular-nums">
+                        <span className="text-[12px] font-extrabold text-[#0A6E4E] tabular-nums truncate">
                           {item.price_krw === 0 ? '무료나눔 0원' : `${item.price_krw.toLocaleString()}원`}
                         </span>
                       )}
@@ -387,7 +387,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               {activeQuiz.question}
             </h3>
 
-            <div className="grid grid-cols-2 gap-3 mb-4">
+            <div className="grid grid-cols-2 gap-3 w-full mb-4">
               {(['O', 'X'] as const).map((ans) => {
                 const chosen = selectedQuizAnswer === ans;
                 const isCorrect = activeQuiz.correctAnswer === ans;
@@ -402,7 +402,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         if (rewarded) setQuizTempBoosted(true);
                       }
                     }}
-                    className={`h-14 rounded-2xl border-2 font-extrabold text-[15px] transition-colors cursor-pointer ${
+                    className={`min-w-0 h-14 px-2 rounded-2xl border-2 font-extrabold text-[13.5px] sm:text-[14.5px] break-keep transition-colors cursor-pointer ${
                       chosen
                         ? isCorrect
                           ? 'bg-[#EAF7F1] border-[#0A6E4E] text-[#0A6E4E]'

@@ -75,6 +75,7 @@ export interface ScanResult {
   id: string;
   imageUrl: string;
   item_name: string;
+  visualObservation?: string;
   visualReason?: string;
   step1_identifiedObject?: string;
   step2_materialComposition?: string;
@@ -84,6 +85,7 @@ export interface ScanResult {
   subMaterialDetail?: string;
   isRecyclable?: boolean;
   disposal_type: string;
+  disposalGuide?: string;
   confidence: number;
   fine_warning: string;
   ecoTip?: string;

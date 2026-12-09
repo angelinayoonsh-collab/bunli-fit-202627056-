@@ -34,11 +34,10 @@ import {
   ImageAnalysisPayload,
   AnalysisProgressOverlay,
   HumanSubjectBlockedModal,
-  VisionFallbackSearchModal,
 } from './components/CameraAndDetailScreens';
 import {
   extractBase64Data,
-  normalizeImageInputToJpeg256,
+  normalizeImageInputToJpeg512,
   readFileAsDataUrlPayload,
 } from './utils/imageVision';
 import { loadBeopjeongdongEntries } from './utils/beopjeongdong';
@@ -459,10 +458,6 @@ export default function App() {
   const [humanSubjectBlocked, setHumanSubjectBlocked] = useState<{
     previewUrl: string;
     reason?: string;
-  } | null>(null);
-  const [visionFallbackData, setVisionFallbackData] = useState<{
-    previewUrl: string;
-    failureHint?: string;
   } | null>(null);
   const [analysisOverlay, setAnalysisOverlay] = useState<{
     previewUrl: string;
@@ -1088,228 +1083,18 @@ export default function App() {
     setScreen('disposal_detail');
   }, []);
 
-  const buildManualDisposalScan = useCallback(
-    (itemName: string, previewUrl: string): ScanResult => {
-      const cleanName = itemName.trim() || '생활 사물';
-      const lower = cleanName.toLowerCase();
-
-      type RulePreset = {
-        category: ScanResult['materialCategory'];
-        material: string;
-        disposalLoc: string;
-        isRecyclable: boolean;
-        steps: string[];
-        ecoTip: string;
-        fineWarning: string;
-        ecoWeightKg: number;
-        sharable: boolean;
-      };
-
-      let rule: RulePreset = {
-        category: '일반쓰레기(종량제봉투)',
-        material: '복합·일반 생활 재질',
-        disposalLoc: '일반 종량제 봉투 (재질 확인 후 분리)',
-        isRecyclable: false,
-        steps: [
-          '분리할 수 있는 종이·비닐 포장재만 먼저 따로 빼기',
-          '내용물이나 물기를 깨끗이 제거하기',
-          '단일 재질이 확인되지 않으면 종량제 봉투에 배출하기',
-        ],
-        ecoTip: '단일 재질(플라스틱·종이·캔) 마크가 보이면 세척 후 해당 수거함에 배출할 수 있어요.',
-        fineWarning: '재활용이 안 되는 복합재질을 분리배출함에 섞어 넣으면 과태료 대상이 됩니다.',
-        ecoWeightKg: 0.3,
-        sharable: false,
-      };
-
-      if (/페트|생수|음료병|pet/.test(lower)) {
-        rule = {
-          category: '플라스틱류',
-          material: '투명 PET 단일 재질',
-          disposalLoc: '투명 페트병 전용 수거함',
-          isRecyclable: true,
-          steps: [
-            '내용물을 비우고 물로 깨끗이 헹구기',
-            '겉면 비닐 라벨과 뚜껑 고리를 떼어내기',
-            '찌그러뜨려 뚜껑을 닫은 뒤 투명 페트병 전용함에 배출하기',
-          ],
-          ecoTip: '투명 페트병은 일반 유색 플라스틱과 섞이지 않게 별도 배출해야 고품질로 재활용됩니다.',
-          fineWarning: '라벨이 붙은 채 일반 플라스틱과 혼합 배출 시 과태료 부과 대상이 됩니다.',
-          ecoWeightKg: 0.3,
-          sharable: false,
-        };
-      } else if (/배터리|충전기|가전|케이블|이어폰|마우스|키보드|드라이기|선풍기|전자/.test(lower)) {
-        rule = {
-          category: '소형폐가전',
-          material: '플라스틱 외장 + 내부 전자기판/배터리',
-          disposalLoc: '소형폐가전·폐건전지 전용 수거함 / 주민센터',
-          isRecyclable: true,
-          steps: [
-            '분리 가능한 배터리·건전지는 전용 수거함으로 따로 빼기',
-            '물기가 닿지 않게 마른 상태로 정리하기',
-            '아파트·주민센터 소형폐가전 수거함 또는 무상 수거 신청 이용하기',
-          ],
-          ecoTip: '배터리가 포함된 소형가전은 일반쓰레기에 버리면 파쇄 중 화재 위험이 매우 큽니다.',
-          fineWarning: '폐배터리·소형가전을 종량제 봉투에 혼합 배출하면 과태료 10만 원 대상입니다.',
-          ecoWeightKg: 0.8,
-          sharable: true,
-        };
-      } else if (/박스|종이|택배|책|신문|우유팩|멸균팩/.test(lower)) {
-        rule = {
-          category: '종이류',
-          material: '골판지 · 펄프 종이류',
-          disposalLoc: '종이류 전용 수거함 (테이프 제거)',
-          isRecyclable: true,
-          steps: [
-            '운송장 스티커와 비닐 테이프를 완전히 떼어내기',
-            '기름이나 물에 젖어 오염된 부분만 잘라내기',
-            '박스를 납작하게 접어 흩날리지 않게 묶어 배출하기',
-          ],
-          ecoTip: '종이팩(우유팩)은 일반 폐지와 공정이 다르므로 물로 헹궈 별도 종이팩함에 넣어주세요.',
-          fineWarning: '영수증·코팅 종이·테이프가 붙은 채 배출하면 재활용 선별이 거부됩니다.',
-          ecoWeightKg: 0.7,
-          sharable: false,
-        };
-      } else if (/플라스틱|배달|용기|텀블러|뚜껑|통/.test(lower)) {
-        rule = {
-          category: '플라스틱류',
-          material: 'PP · PE · PS 일반 플라스틱',
-          disposalLoc: '일반 플라스틱류 수거함',
-          isRecyclable: true,
-          steps: [
-            '주방세제로 기름때와 음식물 잔여물을 깨끗이 씻기',
-            '부착된 스티커와 비닐 실링 덮개 제거하기',
-            '물기를 말린 뒤 일반 플라스틱류 수거함에 배출하기',
-          ],
-          ecoTip: '붉은 양념이 지워지지 않거나 세척이 어려운 용기는 종량제 봉투에 버리는 것이 맞아요.',
-          fineWarning: '이물질이 묻은 용기를 재활용함에 넣으면 전체 수거품이 오염됩니다.',
-          ecoWeightKg: 0.4,
-          sharable: false,
-        };
-      } else if (/캔|알루미늄|고철|통조림|부탄/.test(lower)) {
-        rule = {
-          category: '금속·캔·유리병류',
-          material: '알루미늄 · 철 금속 캔류',
-          disposalLoc: '금속 캔류 전용 수거함',
-          isRecyclable: true,
-          steps: [
-            '내용물을 비우고 물로 가볍게 헹구기',
-            '플라스틱 뚜껑 등 다른 재질 부속 분리하기',
-            '찌그러뜨려 금속·캔 전용 수거함에 배출하기',
-          ],
-          ecoTip: '스프레이·부탄가스 캔은 환기가 잘 되는 야외에서 구멍을 뚫어 가스를 완전히 뺀 뒤 버리세요.',
-          fineWarning: '잔여 가스가 남은 채 배출하면 수거 차량 화재 및 과태료 원인이 됩니다.',
-          ecoWeightKg: 0.3,
-          sharable: false,
-        };
-      } else if (/유리|와인|소주|맥주|병/.test(lower)) {
-        rule = {
-          category: '금속·캔·유리병류',
-          material: '유리병 (소다석회 유리)',
-          disposalLoc: '유리병 전용 수거함',
-          isRecyclable: true,
-          steps: [
-            '음료·소스 내용물을 비우고 물로 헹구기',
-            '금속·플라스틱 병뚜껑을 분리해 따로 배출하기',
-            '깨지지 않게 조심해 유리병 전용 수거함에 넣기',
-          ],
-          ecoTip: '깨진 유리·도자기·거울은 재활용이 불가하므로 신문지에 싸서 불연성 마대에 버려야 합니다.',
-          fineWarning: '도자기·내열유리를 유리병 함에 섞으면 재활용 공정 불량이 발생합니다.',
-          ecoWeightKg: 0.6,
-          sharable: false,
-        };
-      } else if (/비닐|봉지|에어캡|뽁뽁이|랩/.test(lower)) {
-        rule = {
-          category: '비닐류',
-          material: '필름형 LDPE · PP 비닐',
-          disposalLoc: '비닐류 전용 수거함',
-          isRecyclable: true,
-          steps: [
-            '안에 남은 과자 부스러기와 물기 털어내기',
-            '택배 비닐의 종이 송장과 테이프 떼어내기',
-            '투명 봉투에 한데 묶어 비닐류 수거함에 배출하기',
-          ],
-          ecoTip: '식품 국물·기름이 심하게 묻어 씻기 어려운 비닐은 종량제 봉투에 버려주세요.',
-          fineWarning: '오염된 비닐을 혼합 배출하면 재활용 선별장에서 전량 소각 처리됩니다.',
-          ecoWeightKg: 0.15,
-          sharable: false,
-        };
-      } else if (/옷|의류|수건|천|가방|에코백|신발/.test(lower)) {
-        rule = {
-          category: '의류·원단',
-          material: '면 · 폴리에스터 섬유 원단',
-          disposalLoc: '동네 의류수거함 / 깨끗한 나눔',
-          isRecyclable: true,
-          steps: [
-            '입을 수 있는 깨끗한 상태인지 확인하고 세탁·건조하기',
-            '찢어지거나 오염된 옷·솜이불·바퀴달린 가방은 제외하기',
-            '젖지 않게 봉투에 담아 인근 의류수거함에 배출하기',
-          ],
-          ecoTip: '상태가 괜찮은 의류·가방은 동네 순환 마켓에서 이웃에게 무료나눔할 수 있어요.',
-          fineWarning: '젖은 의류나 솜베개·이불을 의류수거함에 넣으면 수거 거부 대상입니다.',
-          ecoWeightKg: 0.9,
-          sharable: true,
-        };
-      } else if (/가구|의자|책상|선반|서랍|매트리스/.test(lower)) {
-        rule = {
-          category: '대형폐기물',
-          material: '원목 · 합판 · 금속 대형 생활용품',
-          disposalLoc: '지자체 대형폐기물 인터넷·앱 신고 배출',
-          isRecyclable: true,
-          steps: [
-            '아직 쓸 수 있다면 동네 마켓 무료나눔·알뜰판매 먼저 고려하기',
-            '폐기 시 관할 구청 홈페이지 또는 빼기 앱에서 수수료 결제하기',
-            '배출 번호를 크게 적어 지정 일시·장소에 내놓기',
-          ],
-          ecoTip: '상태가 양호한 가구는 대형폐기물 스티커 비용 없이 이웃 나눔으로 처리할 수 있어요.',
-          fineWarning: '대형폐기물 신고 필증 없이 무단 투기 시 10만~100만 원 과태료가 부과됩니다.',
-          ecoWeightKg: 4.5,
-          sharable: true,
-        };
-      }
-
-      return {
-        id: `manual-${Date.now()}`,
-        imageUrl: previewUrl,
-        item_name: cleanName,
-        visualReason: `직접 입력하신 '${cleanName}' 기준으로 ${profile.district} 분리배출 수칙을 매칭했어요.`,
-        step1_identifiedObject: cleanName,
-        step2_materialComposition: rule.material,
-        step3_disposalCategory: rule.category,
-        material_type: rule.category,
-        materialCategory: rule.category,
-        subMaterialDetail: rule.material,
-        isRecyclable: rule.isRecyclable,
-        disposal_type: `${profile.district} · ${rule.disposalLoc}`,
-        confidence: 95,
-        fine_warning: rule.fineWarning,
-        ecoTip: rule.ecoTip,
-        steps: rule.steps,
-        reusable_suggestion: rule.sharable,
-        eco_weight_kg: rule.ecoWeightKg,
-        estimated_value_krw: rule.sharable ? 3000 : 0,
-        sharableSummary: rule.sharable
-          ? '상태가 괜찮다면 버리기 전 동네 이웃에게 나눔·알뜰판매를 추천해요'
-          : '올바른 분리배출로 우리 동네 자원 순환에 동참해요',
-        created_at: new Date().toISOString(),
-        scannedAt: Date.now(),
-      };
-    },
-    [profile.district],
-  );
-
   // Unified Gemini Vision Analysis Pipeline for Home Album, Camera Album, & Live Shutter
   const processAndAnalyzeImage = async (
     fileOrDataUrl: File | string | ImageAnalysisPayload,
   ): Promise<void> => {
     if (analysisAbortRef.current) return;
     setVisionError(null);
-    setVisionFallbackData(null);
     analysisCancelledRef.current = false;
 
     const controller = new AbortController();
     analysisAbortRef.current = controller;
     const timeoutId = setTimeout(() => controller.abort(), 25000);
-    let persistentPreviewUrl =
+    const initialPreviewUrl =
       fileOrDataUrl instanceof File
         ? ''
         : typeof fileOrDataUrl === 'string'
@@ -1325,32 +1110,32 @@ export default function App() {
       analysisObjectUrlRef.current = instantPreviewUrl;
       setAnalysisOverlay({ previewUrl: instantPreviewUrl, startedAt: Date.now() });
     } else {
-      setAnalysisOverlay({ previewUrl: persistentPreviewUrl, startedAt: Date.now() });
+      setAnalysisOverlay({ previewUrl: initialPreviewUrl, startedAt: Date.now() });
     }
 
-    const resolveFailureHint = (err: unknown): string => {
+    const resolveFailureToast = (err: unknown): string => {
       if (err instanceof Error) {
         if (err.name === 'AbortError') {
-          return '네트워크 응답 지연으로 인해 직접 검색으로 전환했어요';
+          return '네트워크 응답이 지연되고 있습니다. 잠시 후 다시 시도해 주세요.';
         }
         const msg = err.message.toLowerCase();
         if (msg.includes('503') || msg.includes('api_key') || msg.includes('환경 변수')) {
-          return 'API 키 미연결 상태로 인해 직접 검색으로 전환했어요';
+          return '서버 AI API 키 설정이 확인되지 않았습니다.';
         }
         if (msg.includes('404')) {
-          return '배포 서버 연결 제한으로 인해 직접 검색으로 전환했어요';
+          return '현재 배포 링크에서는 AI 분석 서버에 연결할 수 없습니다. 앱을 게시(Publish)해 서버와 함께 실행해 주세요.';
         }
         if (msg.includes('디코딩') || msg.includes('형식') || msg.includes('추출')) {
-          return '사진 형식 변환이 어려워 직접 검색으로 전환했어요';
+          return '선택한 사진 형식을 처리하지 못했습니다. 다른 사진으로 시도해 주세요.';
         }
       }
-      return '네트워크 연결 지연으로 인해 직접 검색으로 전환했어요';
+      return 'AI 사물 판독 연결이 원활하지 않습니다. 다시 시도해 주세요.';
     };
 
     try {
       let compressed: ImageAnalysisPayload;
       try {
-        compressed = await normalizeImageInputToJpeg256(fileOrDataUrl);
+        compressed = await normalizeImageInputToJpeg512(fileOrDataUrl);
       } catch (normErr) {
         if (fileOrDataUrl instanceof File) {
           compressed = await readFileAsDataUrlPayload(fileOrDataUrl);
@@ -1360,7 +1145,6 @@ export default function App() {
       }
 
       if (analysisCancelledRef.current) return;
-      persistentPreviewUrl = compressed.dataUrl;
       setAnalysisOverlay((prev) =>
         prev ? { ...prev, previewUrl: compressed.dataUrl } : prev,
       );
@@ -1368,10 +1152,7 @@ export default function App() {
       const cleanBase64 = extractBase64Data(compressed.base64Data || compressed.dataUrl);
       if (!cleanBase64 || cleanBase64.length < 20) {
         if (analysisCancelledRef.current) return;
-        setVisionFallbackData({
-          previewUrl: persistentPreviewUrl,
-          failureHint: '사진 데이터 추출이 어려워 직접 검색으로 전환했어요',
-        });
+        showToast('유효한 사진 데이터를 추출하지 못했습니다. 다시 시도해 주세요.');
         return;
       }
 
@@ -1391,10 +1172,13 @@ export default function App() {
       const data = (await res.json().catch(() => null)) as {
         isHumanSubject?: boolean;
         humanReason?: string;
+        visualObservation?: string;
         objectName?: string;
         visualReason?: string;
         material?: string;
         disposalCategory?: ScanResult['materialCategory'];
+        disposalGuide?: string;
+        confidence?: number;
         disposalMethod?: string[];
         disposalLocation?: string;
         isRecyclable?: boolean;
@@ -1425,36 +1209,49 @@ export default function App() {
         return;
       }
 
+      const hasMethodSteps =
+        Array.isArray(data?.disposalMethod) && data.disposalMethod.length > 0;
+      const hasDisposalGuide = Boolean(data?.disposalGuide?.trim());
+
       if (
         !data ||
         !data.objectName ||
         !data.material ||
         !data.disposalCategory ||
-        !Array.isArray(data.disposalMethod) ||
-        data.disposalMethod.length === 0
+        (!hasMethodSteps && !hasDisposalGuide)
       ) {
         throw new Error('AI 응답 형식이 올바르지 않습니다.');
       }
 
       const objectName = data.objectName.trim();
-      const visualReason = data.visualReason?.trim() || undefined;
+      const visualObservation =
+        data.visualObservation?.trim() || data.visualReason?.trim() || undefined;
       const material = data.material.trim();
       const category = data.disposalCategory;
+      const disposalGuide = data.disposalGuide?.trim() || undefined;
+      const steps = hasMethodSteps
+        ? data.disposalMethod!.slice(0, 3)
+        : [disposalGuide || `${category} 기준에 맞춰 배출하세요.`];
       const isRecyclable =
         typeof data.isRecyclable === 'boolean'
           ? data.isRecyclable
           : !category.includes('일반쓰레기');
       const disposalLoc = data.disposalLocation?.trim() || material;
+      const rawConfidence =
+        typeof data.confidence === 'number' && Number.isFinite(data.confidence)
+          ? data.confidence
+          : data.confidenceScore;
       const confidenceScore =
-        typeof data.confidenceScore === 'number' && Number.isFinite(data.confidenceScore)
-          ? Math.min(99.9, Math.max(50, data.confidenceScore))
-          : 90.0;
+        typeof rawConfidence === 'number' && Number.isFinite(rawConfidence)
+          ? Math.min(99.9, Math.max(50, rawConfidence))
+          : 94.0;
 
       const geminiScan: ScanResult = {
         id: `scan-${Date.now()}`,
         imageUrl: compressed.dataUrl,
         item_name: objectName,
-        visualReason,
+        visualObservation,
+        visualReason: visualObservation,
         step1_identifiedObject: objectName,
         step2_materialComposition: material,
         step3_disposalCategory: category,
@@ -1463,12 +1260,13 @@ export default function App() {
         subMaterialDetail: material,
         isRecyclable,
         disposal_type: `${profile.district} · ${disposalLoc}`,
+        disposalGuide: disposalGuide || steps.join(' '),
         confidence: confidenceScore,
         fine_warning:
           data.ecoTip ||
           '내용물을 비우지 않거나 다른 재질과 혼합 배출 시 과태료가 부과될 수 있어요.',
         ecoTip: data.ecoTip || undefined,
-        steps: data.disposalMethod.slice(0, 3),
+        steps,
         reusable_suggestion: Boolean(data.sharableValue?.isSharable),
         eco_weight_kg:
           typeof data.sharableValue?.ecoWeightKg === 'number'
@@ -1488,12 +1286,8 @@ export default function App() {
       if (analysisCancelledRef.current) {
         return;
       }
-      // Seamless fallback recovery modal with concise cause hint (no red HTTP error banner)
       setVisionError(null);
-      setVisionFallbackData({
-        previewUrl: persistentPreviewUrl,
-        failureHint: resolveFailureHint(err),
-      });
+      showToast(resolveFailureToast(err));
     } finally {
       clearTimeout(timeoutId);
       if (analysisAbortRef.current === controller) {
@@ -2419,26 +2213,6 @@ export default function App() {
             onClose={() => setHumanSubjectBlocked(null)}
             onRetake={() => {
               setHumanSubjectBlocked(null);
-              setVisionError(null);
-              setScreen('camera');
-            }}
-          />
-        )}
-
-        {/* Seamless Vision Fallback Search Modal (no red HTTP error banners) */}
-        {visionFallbackData && (
-          <VisionFallbackSearchModal
-            previewUrl={visionFallbackData.previewUrl}
-            district={profile.district}
-            failureHint={visionFallbackData.failureHint}
-            onSubmitManualItem={(itemName, previewUrl) => {
-              const manualScan = buildManualDisposalScan(itemName, previewUrl);
-              setVisionFallbackData(null);
-              completeScanAndOpenDetail(manualScan);
-            }}
-            onClose={() => setVisionFallbackData(null)}
-            onRetake={() => {
-              setVisionFallbackData(null);
               setVisionError(null);
               setScreen('camera');
             }}
