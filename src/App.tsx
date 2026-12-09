@@ -1118,15 +1118,16 @@ export default function App() {
         if (err.name === 'AbortError') {
           return '네트워크 응답이 지연되고 있습니다. 잠시 후 다시 시도해 주세요.';
         }
-        const msg = err.message.toLowerCase();
-        if (msg.includes('503') || msg.includes('api_key') || msg.includes('환경 변수')) {
-          return '서버 AI API 키 설정이 확인되지 않았습니다.';
+        const rawMsg = err.message.trim();
+        const lowerMsg = rawMsg.toLowerCase();
+        if (lowerMsg.includes('디코딩') || lowerMsg.includes('형식') || lowerMsg.includes('추출')) {
+          return rawMsg.length <= 160
+            ? rawMsg
+            : '선택한 사진 형식을 처리하지 못했습니다. 다른 사진으로 시도해 주세요.';
         }
-        if (msg.includes('404')) {
-          return '현재 배포 링크에서는 AI 분석 서버에 연결할 수 없습니다. 앱을 게시(Publish)해 서버와 함께 실행해 주세요.';
-        }
-        if (msg.includes('디코딩') || msg.includes('형식') || msg.includes('추출')) {
-          return '선택한 사진 형식을 처리하지 못했습니다. 다른 사진으로 시도해 주세요.';
+        if (rawMsg) {
+          const compact = rawMsg.length > 180 ? `${rawMsg.slice(0, 180)}…` : rawMsg;
+          return `AI 판독 오류: ${compact}`;
         }
       }
       return 'AI 사물 판독 연결이 원활하지 않습니다. 다시 시도해 주세요.';
@@ -1169,7 +1170,17 @@ export default function App() {
 
       if (analysisCancelledRef.current) return;
 
-      const data = (await res.json().catch(() => null)) as {
+      const rawResponseText = await res.text().catch(() => '');
+      let parsedBody: unknown = null;
+      if (rawResponseText) {
+        try {
+          parsedBody = JSON.parse(rawResponseText);
+        } catch {
+          parsedBody = null;
+        }
+      }
+
+      const data = (parsedBody && typeof parsedBody === 'object' ? parsedBody : null) as {
         isHumanSubject?: boolean;
         humanReason?: string;
         visualObservation?: string;
@@ -1191,12 +1202,21 @@ export default function App() {
           summary?: string;
         };
         error?: string;
+        message?: string;
       } | null;
 
       if (analysisCancelledRef.current) return;
 
       if (!res.ok) {
-        throw new Error(data?.error || `HTTP ${res.status}`);
+        const serverDetail =
+          data?.error?.trim() ||
+          data?.message?.trim() ||
+          (rawResponseText && !rawResponseText.trim().startsWith('<')
+            ? rawResponseText.trim()
+            : '');
+        throw new Error(
+          serverDetail ? `HTTP ${res.status} - ${serverDetail}` : `HTTP ${res.status}`,
+        );
       }
 
       // Immediately block disposal navigation & scan history saving when human subject is detected
@@ -1878,7 +1898,7 @@ export default function App() {
         )}
 
         {toastMsg && (
-          <div className="absolute top-14 left-1/2 -translate-x-1/2 z-[9999] max-w-[340px] px-4 py-2.5 rounded-2xl bg-[#141A17]/95 text-white text-[12.5px] font-bold shadow-xl text-center">
+          <div className="absolute top-14 left-1/2 -translate-x-1/2 z-[9999] w-[calc(100%-32px)] max-w-[350px] px-4 py-2.5 rounded-2xl bg-[#141A17]/95 text-white text-[12.5px] font-bold shadow-xl text-center break-words">
             {toastMsg}
           </div>
         )}

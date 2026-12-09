@@ -259,12 +259,12 @@ app.post('/api/vision/analyze', async (req, res) => {
     let finalResult: ParsedVision | null = null;
     let lastErrorMessage = '';
 
-    // Stage 1: Official gemini-2.5-flash (thinkingBudget: 0 for low-latency sequential vision)
+    // Stage 1: Active gemini-4-hydrogen (ThinkingLevel.LOW for fast sequential vision)
     try {
       const stage1 = await callVisionStage(
-        'gemini-2.5-flash',
+        'gemini-4-hydrogen',
         prompt,
-        { thinkingBudget: 0 },
+        { thinkingLevel: ThinkingLevel.LOW },
         10000,
       );
       if (isValidSpecificVision(stage1)) {
@@ -272,18 +272,18 @@ app.post('/api/vision/analyze', async (req, res) => {
       }
     } catch (stage1Err) {
       lastErrorMessage = stage1Err instanceof Error ? stage1Err.message : String(stage1Err);
-      console.warn('[Vision Stage 1 gemini-2.5-flash] Retrying with gemini-2.5-flash-lite:', lastErrorMessage);
+      console.warn('[Vision Stage 1 gemini-4-hydrogen] Retrying with gemini-3.1-flash-lite:', lastErrorMessage);
     }
 
-    // Stage 2: Automatic retry on gemini-2.5-flash-lite if Stage 1 failed or was generic
+    // Stage 2: Automatic retry on gemini-3.1-flash-lite if Stage 1 failed or was generic
     if (!finalResult) {
       try {
         const stage2Prompt = `${prompt}
 [재분석] 사진의 색상·로고·부속품·윤곽을 visualObservation에 먼저 자세히 묘사한 뒤, 구체적인 한국어 제품명 objectName과 맞춤 분리배출법을 반환하라.`;
         const stage2 = await callVisionStage(
-          'gemini-2.5-flash-lite',
+          'gemini-3.1-flash-lite',
           stage2Prompt,
-          { thinkingBudget: 0 },
+          { thinkingLevel: ThinkingLevel.MINIMAL },
           10000,
         );
         if (isValidSpecificVision(stage2)) {
@@ -291,11 +291,11 @@ app.post('/api/vision/analyze', async (req, res) => {
         }
       } catch (stage2Err) {
         lastErrorMessage = stage2Err instanceof Error ? stage2Err.message : String(stage2Err);
-        console.warn('[Vision Stage 2 gemini-2.5-flash-lite] Retrying with gemini-4-hydrogen:', lastErrorMessage);
+        console.warn('[Vision Stage 2 gemini-3.1-flash-lite] Retrying with gemini-4-hydrogen (MEDIUM):', lastErrorMessage);
       }
     }
 
-    // Stage 3: High-precision fallback on gemini-4-hydrogen
+    // Stage 3: High-precision fallback on gemini-4-hydrogen with ThinkingLevel.MEDIUM
     if (!finalResult) {
       try {
         const stage3Prompt = `${prompt}
@@ -303,7 +303,7 @@ app.post('/api/vision/analyze', async (req, res) => {
         const stage3 = await callVisionStage(
           'gemini-4-hydrogen',
           stage3Prompt,
-          { thinkingLevel: ThinkingLevel.LOW },
+          { thinkingLevel: ThinkingLevel.MEDIUM },
           11000,
         );
         if (isValidSpecificVision(stage3)) {
@@ -513,14 +513,14 @@ ${roleInstruction}
         replyText = await runChatModel('gemini-4-hydrogen', ThinkingLevel.LOW, 8500);
       } catch (stage2Err) {
         console.warn(
-          '[Chat Stage 2] Retrying with gemini-2.5-flash:',
+          '[Chat Stage 2] Retrying with gemini-4-hydrogen (MEDIUM):',
           stage2Err instanceof Error ? stage2Err.message : String(stage2Err),
         );
       }
     }
 
     if (!replyText) {
-      replyText = await runChatModel('gemini-2.5-flash', null, 9000);
+      replyText = await runChatModel('gemini-4-hydrogen', ThinkingLevel.MEDIUM, 9000);
     }
 
     if (!replyText) {

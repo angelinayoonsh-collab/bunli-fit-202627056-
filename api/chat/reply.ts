@@ -188,16 +188,9 @@ ${roleInstruction}
 
     let replyText = '';
     try {
-      replyText = await runChatModel('gemini-3.1-flash-lite', { thinkingLevel: ThinkingLevel.MINIMAL }, 6500);
+      replyText = await runChatModel('gemini-2.5-flash', { thinkingBudget: 0 }, 7500);
     } catch {
-      // Retry next model
-    }
-    if (!replyText) {
-      try {
-        replyText = await runChatModel('gemini-4-hydrogen', { thinkingLevel: ThinkingLevel.LOW }, 8500);
-      } catch {
-        // Retry next model
-      }
+      // Retry without thinkingBudget restriction
     }
     if (!replyText) {
       replyText = await runChatModel('gemini-2.5-flash', null, 9000);
