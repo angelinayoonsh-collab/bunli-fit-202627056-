@@ -188,12 +188,12 @@ ${roleInstruction}
 
     let replyText = '';
     try {
-      replyText = await runChatModel('gemini-2.5-flash', { thinkingBudget: 0 }, 7500);
+      replyText = await runChatModel('gemini-3.5-flash-lite', null, 8000);
     } catch {
-      // Retry without thinkingBudget restriction
+      // Retry once cleanly
     }
     if (!replyText) {
-      replyText = await runChatModel('gemini-2.5-flash', null, 9000);
+      replyText = await runChatModel('gemini-3.5-flash-lite', null, 9000);
     }
 
     if (!replyText) {

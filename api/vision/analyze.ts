@@ -287,9 +287,9 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
     try {
       const stage1 = await callVisionStage(
-        'gemini-2.5-flash',
+        'gemini-3.5-flash-lite',
         prompt,
-        { thinkingBudget: 0 },
+        null,
         10000,
       );
       if (isValidSpecificVision(stage1)) finalResult = stage1;
@@ -300,7 +300,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
     if (!finalResult) {
       try {
         const stage2 = await callVisionStage(
-          'gemini-2.5-flash',
+          'gemini-3.5-flash-lite',
           `${prompt}\n[재분석] 사진의 색상·로고·부속품·윤곽을 visualObservation에 먼저 자세히 묘사한 뒤, 구체적인 한국어 제품명 objectName과 맞춤 분리배출법을 반환하라.`,
           null,
           11000,
@@ -313,7 +313,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
 
     if (!finalResult) {
       return sendJson(res, 502, {
-        error: lastErrorMessage || 'Gemini Vision 모델(gemini-2.5-flash)에서 사물을 식별하지 못했습니다.',
+        error: lastErrorMessage || 'Gemini Vision 모델(gemini-3.5-flash-lite)에서 사물을 식별하지 못했습니다.',
       });
     }
 
