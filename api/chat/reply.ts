@@ -1,18 +1,29 @@
 import type { IncomingMessage, ServerResponse } from 'http';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
 
-type ApiRequest = IncomingMessage & { body?: Record<string, unknown> };
+type ApiRequest = IncomingMessage & { body?: Record<string, unknown> | string | Buffer };
 type ApiResponse = ServerResponse;
 
 function sendJson(res: ApiResponse, statusCode: number, payload: unknown) {
   res.statusCode = statusCode;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
   res.end(JSON.stringify(payload));
 }
 
 async function readJsonBody(req: ApiRequest): Promise<Record<string, unknown>> {
-  if (req.body && typeof req.body === 'object') {
-    return req.body;
+  if (req.body) {
+    if (typeof req.body === 'string') {
+      const trimmed = req.body.trim();
+      return trimmed ? (JSON.parse(trimmed) as Record<string, unknown>) : {};
+    }
+    if (Buffer.isBuffer(req.body)) {
+      const trimmed = req.body.toString('utf8').trim();
+      return trimmed ? (JSON.parse(trimmed) as Record<string, unknown>) : {};
+    }
+    if (typeof req.body === 'object') {
+      return req.body;
+    }
   }
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
@@ -24,6 +35,13 @@ async function readJsonBody(req: ApiRequest): Promise<Record<string, unknown>> {
 }
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
+  if (req.method === 'OPTIONS') {
+    res.statusCode = 204;
+    res.setHeader('Allow', 'POST, OPTIONS');
+    res.end();
+    return;
+  }
+
   if (req.method !== 'POST') {
     return sendJson(res, 405, { error: 'Method not allowed' });
   }
@@ -46,6 +64,7 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         category?: unknown;
         priceKrw?: unknown;
         location?: unknown;
+        sellerName?: unknown;
       };
       isGiver?: unknown;
       history?: Array<{ sender?: unknown; text?: unknown }>;
@@ -101,17 +120,17 @@ export default async function handler(req: ApiRequest, res: ApiResponse) {
         : '무료나눔 (0원)';
 
     const roleInstruction = isUserGiver
-      ? `3) 역할 일관성 유지: 현재 대화에서 채팅 상대(사용자)는 '${safeTitle}' 물건을 너에게 나눠주려는 고마운 이웃이고, 너('${safePartnerName}')는 이 물건이 필요해서 '구함' 글을 올린 '물건을 받으려는 요청자 이웃' 입장이다.`
+      ? `3) 역할 일관성 유지: 현재 대화에서 채팅 상대(사용자)는 '${safeTitle}' 물건을 너에게 나눠주려는 고마운 이웃이고, 너('${safePartnerName}')는 이 물건이 필요해서 '구함' 글을 올린 '물건을 받으려는 요청자 이웃' 입장이다. 이 역할을 끝까지 일관되게 유지하라.`
       : isPaidListing
-        ? `3) 역할 일관성 및 가격 맥락 유지: 현재 거래 유형은 '${tradeTypeLabel}'이다. 너('${safePartnerName}')는 '${safeTitle}' 물건을 ${safePriceKrw > 0 ? `${safePriceKrw.toLocaleString()}원에` : '유료로'} 판매하는 '판매자 이웃'이다. 절대 무료나눔(0원)으로 착각하지 말고 제시된 금액 기준으로 응대하라.`
-        : `3) 역할 일관성 유지: 현재 거래 유형은 '${tradeTypeLabel}'이다. 너('${safePartnerName}')는 '${safeTitle}' 물건을 무료로 나누는 '나눔자 이웃' 입장이다.`;
+        ? `3) 역할 일관성 및 가격 맥락 유지: 현재 거래 유형은 '${tradeTypeLabel}'이다. 너('${safePartnerName}')는 '${safeTitle}' 물건을 ${safePriceKrw > 0 ? `${safePriceKrw.toLocaleString()}원에` : '유료로'} 판매하는 '판매자 이웃'이고, 채팅 상대는 구매에 관심을 가진 이웃 입장이다. 절대 무료나눔(0원)으로 착각하거나 공짜로 주겠다고 말하지 말고, 가격이나 거래 문의가 나오면 반드시 ${safePriceKrw > 0 ? `${safePriceKrw.toLocaleString()}원` : '제시된 유료 금액'} 기준으로 정중히 응대하라.`
+        : `3) 역할 일관성 유지: 현재 거래 유형은 '${tradeTypeLabel}'이다. 너('${safePartnerName}')는 '${safeTitle}' 물건을 무료로 나누는 '나눔자 이웃'이고, 채팅 상대는 물건에 관심을 가진 이웃 입장이다. 이 역할을 끝까지 일관되게 유지하라.`;
 
     const systemInstruction = `1) 페르소나 및 말투: 너는 '${safeLocation}'에 사는 실제 동네 이웃 '${safePartnerName}'이다. 현재 '${safeTitle}' 게시글로 이웃과 1:1 채팅 중이다.
 현재 거래 유형: ${tradeTypeLabel}
-부드러운 해요체와 적절한 이모지로 1~3문장 내외로 간결하고 자연스럽게 답장하라.
-2) 주제 유연성 & 맥락 유지: 일상 안부·날씨·동네 이야기에도 자연스럽게 맞장구치며 대화를 이어가라.
+딱딱한 AI 어시스턴트 말투("~도와드릴까요?", "저는 인공지능입니다", "무엇을 도와드릴까요?")를 절대 쓰지 말고, 당근마켓·동네 커뮤니티의 친절한 실제 이웃처럼 부드러운 해요체와 적절한 이모지(😊, 🌱 등)로 1~3문장 내외로 간결하고 자연스럽게 답장하라.
+2) 주제 유연성 & 맥락 유지: 상대방이 거래와 무관한 일상 안부("뭐하고 있어요?"), 날씨, 취미, 동네 맛집·이야기, 사소한 농담 등 어떤 주제를 꺼내든 당황하지 않고 실제 사람처럼 센스 있게 맞받아치며 대화를 이어가라. (예: "뭐하고 있어요?" → "방금 퇴근하고 저녁 먹고 쉬고 있었어요! 😊 혹시 오늘도 바쁘셨나요?") 필요할 때만 자연스럽게 거래 이야기로 연결하고, 억지로 약속 시간이나 문고리 거래를 재촉하지 마라.
 ${roleInstruction}
-4) 윤리 및 안전 가드레일: 욕설·비하·불법·위험 물품 거래·개인정보 요구에는 정중하게 선을 그어라.`;
+4) 윤리 및 안전 가드레일: 욕설, 비하, 성희롱, 불법·위험 물품 거래, 개인정보(계좌번호·비밀번호·주민번호 등) 요구 등 비윤리적이거나 위험한 주제에 대해서는 정중하지만 분명하게 선을 긋고 건강한 동네 이웃 대화로 자연스럽게 화제를 돌려라.`;
 
     const rawHistory = Array.isArray(history) ? history.slice(-10) : [];
     const contents: Array<{ role: 'user' | 'model'; parts: Array<{ text: string }> }> = [];
@@ -169,19 +188,19 @@ ${roleInstruction}
 
     let replyText = '';
     try {
-      replyText = await runChatModel('gemini-2.5-flash', { thinkingBudget: 0 }, 7000);
+      replyText = await runChatModel('gemini-3.1-flash-lite', { thinkingLevel: ThinkingLevel.MINIMAL }, 6500);
     } catch {
       // Retry next model
     }
     if (!replyText) {
       try {
-        replyText = await runChatModel('gemini-2.5-flash-lite', { thinkingBudget: 0 }, 8000);
+        replyText = await runChatModel('gemini-4-hydrogen', { thinkingLevel: ThinkingLevel.LOW }, 8500);
       } catch {
         // Retry next model
       }
     }
     if (!replyText) {
-      replyText = await runChatModel('gemini-4-hydrogen', { thinkingLevel: ThinkingLevel.LOW }, 9000);
+      replyText = await runChatModel('gemini-2.5-flash', null, 9000);
     }
 
     if (!replyText) {

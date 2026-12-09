@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'http';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 
-type ApiRequest = IncomingMessage & { body?: Record<string, unknown> };
+type ApiRequest = IncomingMessage & { body?: Record<string, unknown> | string | Buffer };
 type ApiResponse = ServerResponse & {
   status?: (code: number) => ApiResponse;
   json?: (data: unknown) => void;
@@ -10,12 +10,23 @@ type ApiResponse = ServerResponse & {
 function sendJson(res: ApiResponse, statusCode: number, payload: unknown) {
   res.statusCode = statusCode;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
   res.end(JSON.stringify(payload));
 }
 
 async function readJsonBody(req: ApiRequest): Promise<Record<string, unknown>> {
-  if (req.body && typeof req.body === 'object') {
-    return req.body;
+  if (req.body) {
+    if (typeof req.body === 'string') {
+      const trimmed = req.body.trim();
+      return trimmed ? (JSON.parse(trimmed) as Record<string, unknown>) : {};
+    }
+    if (Buffer.isBuffer(req.body)) {
+      const trimmed = req.body.toString('utf8').trim();
+      return trimmed ? (JSON.parse(trimmed) as Record<string, unknown>) : {};
+    }
+    if (typeof req.body === 'object') {
+      return req.body;
+    }
   }
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
@@ -39,6 +50,13 @@ const VALID_MATERIAL_CATEGORIES = new Set([
 ]);
 
 export default async function handler(req: ApiRequest, res: ApiResponse) {
+  if (req.method === 'OPTIONS') {
+    res.statusCode = 204;
+    res.setHeader('Allow', 'POST, OPTIONS');
+    res.end();
+    return;
+  }
+
   if (req.method !== 'POST') {
     return sendJson(res, 405, { error: 'Method not allowed' });
   }
